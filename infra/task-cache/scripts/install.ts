@@ -154,13 +154,11 @@ if (
     "Use an HTTPS cache endpoint without embedded credentials, query, or fragment (HTTP is only allowed on loopback).",
   );
 endpoint = url.href.replace(/\/$/, "");
-const response = await fetch(`${endpoint}/fetch`, {
-  method: "POST",
+const response = await fetch(`${endpoint}/auth`, {
+  method: "GET",
   headers: {
     Authorization: `Basic ${Buffer.from(`${name}:${token}`).toString("base64")}`,
-    "Content-Type": "application/json",
   },
-  body: JSON.stringify({ keys: [] }),
   signal: AbortSignal.timeout(10_000),
 });
 await response.body?.cancel();

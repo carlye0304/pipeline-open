@@ -1059,17 +1059,17 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "off",
     title: msg("Off"),
-    description: msg("Agents send no feedback to the Pipeline team."),
+    description: msg("Agents save no feedback reports."),
   },
   {
     mode: "on-request",
     title: msg("When I ask"),
-    description: msg("When you ask, you see a short report and send it if you approve."),
+    description: msg("When you ask, you see a short report and save it locally if you approve."),
   },
   {
     mode: "auto",
     title: msg("Automatic"),
-    description: msg("Agents also report Pipeline problems they hit on their own."),
+    description: msg("Agents also save local reports of Pipeline problems they hit on their own."),
   },
 ];
 

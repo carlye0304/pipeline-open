@@ -599,6 +599,7 @@ const make = Effect.gen(function* () {
     const crystalIds: string[] = [];
     const snippetIds: string[] = [];
     const threadIds = new Set<string>();
+    const threadRefIds = new Set<string>();
     const messagePairs: {
       readonly uri: string;
       readonly threadId: string;
@@ -621,6 +622,7 @@ const make = Effect.gen(function* () {
           break;
         case "thread":
           threadIds.add(ref.id);
+          threadRefIds.add(ref.id);
           break;
         case "message": {
           const [threadId = "", messageId = ""] = ref.segments;
@@ -679,18 +681,19 @@ const make = Effect.gen(function* () {
             WHERE deleted_at IS NULL AND thread_id IN (SELECT value FROM json_each(${encodeStrings([...threadIds])}))
           `
         : Effect.succeed([]),
-      threadIds.size > 0
+      threadRefIds.size > 0
         ? sql<KnowledgeMessage>`
-            WITH ranked AS (
-              SELECT m.message_id AS id, m.thread_id AS threadId, m.role, m.created_at AS createdAt,
-                     coalesce(json_extract(m.payload_json, '$.text'), '') AS text,
-                     row_number() OVER (PARTITION BY m.thread_id ORDER BY m.created_at DESC, m.message_id DESC) AS rn
-              FROM orchestration_v2_projection_messages m
-              JOIN orchestration_v2_projection_threads t USING (thread_id)
-              WHERE t.deleted_at IS NULL AND m.role IN ('user', 'assistant') AND m.streaming = 0
-                AND m.thread_id IN (SELECT value FROM json_each(${encodeStrings([...threadIds])}))
+            SELECT m.message_id AS id, m.thread_id AS threadId, m.role, m.created_at AS createdAt,
+                   coalesce(json_extract(m.payload_json, '$.text'), '') AS text
+            FROM json_each(${encodeStrings([...threadRefIds])}) req
+            JOIN orchestration_v2_projection_threads t ON t.thread_id = req.value AND t.deleted_at IS NULL
+            JOIN orchestration_v2_projection_messages m ON m.message_id = (
+              SELECT m2.message_id
+              FROM orchestration_v2_projection_messages m2
+              WHERE m2.thread_id = t.thread_id AND m2.role IN ('user', 'assistant') AND m2.streaming = 0
+              ORDER BY m2.created_at DESC, m2.message_id DESC
+              LIMIT 1
             )
-            SELECT id, threadId, role, createdAt, text FROM ranked WHERE rn = 1
           `
         : Effect.succeed([]),
       messagePairs.length > 0

@@ -431,6 +431,8 @@ export const makeDefaultServerConfig = (
   observability: {
     logsDirectoryPath: "/tmp/logs",
     localTracingEnabled: false,
+    otlpTracesEnabled: false,
+    otlpMetricsEnabled: false,
   },
   settings: DEFAULT_SERVER_SETTINGS,
   ...overrides,

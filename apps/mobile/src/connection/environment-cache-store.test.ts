@@ -320,6 +320,8 @@ function storedServerConfig(cwd: string) {
       observability: {
         logsDirectoryPath: "/tmp/logs",
         localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
       },
       settings: {},
     },

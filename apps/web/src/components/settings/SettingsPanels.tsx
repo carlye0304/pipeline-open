@@ -2582,12 +2582,12 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   auto: msg("Automatic"),
 };
 const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
-  off: msg("Agents send no feedback to the Pipeline team."),
+  off: msg("Agents save no feedback reports."),
   "on-request": msg(
-    "When you ask, agents show you a short report about Pipeline and send it to the Pipeline team if you approve.",
+    "When you ask, agents show you a short report about Pipeline and save it locally on this machine if you approve.",
   ),
   auto: msg(
-    "Agents also report Pipeline problems they hit on their own, such as a Pipeline tool that failed.",
+    "Agents also save local reports of Pipeline problems they hit on their own, such as a Pipeline tool that failed.",
   ),
 };
 

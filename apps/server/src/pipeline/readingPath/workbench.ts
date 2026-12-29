@@ -52,9 +52,23 @@ function compare(base: string, head: string): Api.WorkbenchDocument {
   ) {
     suffix++;
   }
+  if (prefix + suffix === before.length && prefix + suffix === after.length) {
+    return { base, head, hunks: [] };
+  }
+  // Only trim the common suffix when no suffix line overlaps the middle, preserving exact Myers hunk placement.
+  if (suffix > 0) {
+    const midLines = new Set<string>();
+    for (let i = prefix; i < before.length - suffix; i++) midLines.add(before[i]!);
+    for (let i = prefix; i < after.length - suffix; i++) midLines.add(after[i]!);
+    for (let i = before.length - suffix; i < before.length; i++) {
+      if (midLines.has(before[i]!)) {
+        suffix = 0;
+        break;
+      }
+    }
+  }
   const midBeforeLen = before.length - prefix - suffix;
   const midAfterLen = after.length - prefix - suffix;
-  if (midBeforeLen === 0 && midAfterLen === 0) return { base, head, hunks: [] };
   const changes: ReadonlyArray<{
     readonly added?: boolean;
     readonly removed?: boolean;
@@ -156,7 +170,7 @@ const PULL_PROBE_FAILURE_TTL_MS = 30_000;
 const PULL_PROBE_TIMEOUT_MS = 2_500;
 const MAX_DOC_CACHE_ENTRIES = 32;
 const MAX_DOC_CACHE_CHARS = 16_000_000;
-const RACY_MTIME_WINDOW_MS = 5;
+const RACY_MTIME_WINDOW_MS = 50;
 
 export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
   targets: Effect.Success<typeof makeTargets>,
@@ -440,22 +454,24 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
     const { data } = current;
     const change = current.changesByPath.get(input.path);
     const cacheKey = `${input.snapshot}\0${input.path}`;
-    const stampInfo =
-      change?.status === "D"
-        ? { stamp: "D", mtimeMs: 0 }
-        : yield* source.worktreeStamp(current, input.path);
-    if (stampInfo !== null) {
+    const isDeleted = change?.status === "D";
+    const nowBefore = yield* Clock.currentTimeMillis;
+    const stampInfo = isDeleted
+      ? { stamp: "D", mtimeMs: 0 }
+      : yield* source.worktreeStamp(current, input.path);
+    const cacheableStamp =
+      stampInfo !== null &&
+      (isDeleted ||
+        (stampInfo.mtimeMs > 0 && nowBefore - stampInfo.mtimeMs >= RACY_MTIME_WINDOW_MS));
+    if (cacheableStamp) {
       const cached = docCache.get(cacheKey);
       if (cached && cached.stamp === stampInfo.stamp) {
-        const now = yield* Clock.currentTimeMillis;
-        if (change?.status === "D" || now - stampInfo.mtimeMs >= RACY_MTIME_WINDOW_MS) {
-          docCache.delete(cacheKey);
-          docCache.set(cacheKey, cached);
-          return cached.doc;
-        }
+        docCache.delete(cacheKey);
+        docCache.set(cacheKey, cached);
+        return cached.doc;
       }
     }
-    const head = change?.status === "D" ? "" : yield* source.worktreeFile(current, input.path);
+    const head = isDeleted ? "" : yield* source.worktreeFile(current, input.path);
     const base = !change
       ? head
       : change.status === "A"
@@ -463,7 +479,16 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
         : yield* source.blob(current, data.mergeBase, change.oldPath ?? input.path);
     if (base === null || head === null) return yield* new ReadingPathInvalid({ code: "file" });
     const doc = compare(base, head);
-    if (stampInfo !== null) cacheDocument(cacheKey, stampInfo.stamp, doc);
+    if (cacheableStamp) {
+      if (isDeleted) {
+        cacheDocument(cacheKey, stampInfo.stamp, doc);
+      } else {
+        const afterStamp = yield* source.worktreeStamp(current, input.path);
+        if (afterStamp !== null && afterStamp.stamp === stampInfo.stamp) {
+          cacheDocument(cacheKey, stampInfo.stamp, doc);
+        }
+      }
+    }
     return doc;
   });
   const inspect = Effect.fn("DiffWorkbench.inspect")(function* (

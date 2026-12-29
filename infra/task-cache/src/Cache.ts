@@ -78,17 +78,16 @@ const make = Effect.gen(function* () {
   const handle = Effect.fn("TaskCache.handle")(
     function* (request: Request, context: Pick<Cloudflare.ExecutionContext, "waitUntil">) {
       const url = new URL(request.url);
-      const route = /^\/projects\/t3code\/(fetch|store|blob\/([0-9a-f-]{36}))$/.exec(url.pathname);
+      const route = /^\/projects\/t3code\/(auth|fetch|store|blob\/([0-9a-f-]{36}))$/.exec(
+        url.pathname,
+      );
       const operation = route?.[1] ?? "unknown";
       const writing = operation === "store";
+      const expectedMethod = operation === "auth" || operation.startsWith("blob/") ? "GET" : "POST";
       yield* Effect.annotateCurrentSpan({
         "cache.operation": operation.startsWith("blob/") ? "blob" : operation,
       });
-      if (
-        !route ||
-        url.search ||
-        request.method !== (operation.startsWith("blob/") ? "GET" : "POST")
-      ) {
+      if (!route || url.search || request.method !== expectedMethod) {
         return yield* new CacheError({ status: 404, reason: "unknown_route" });
       }
       if (!request.headers.has("authorization"))
@@ -135,6 +134,12 @@ const make = Effect.gen(function* () {
                 ),
               );
               if (!writing) yield* checkLimit(operation);
+              if (operation === "auth") {
+                return new Response(null, {
+                  status: 204,
+                  headers: { "Cache-Control": "no-store" },
+                });
+              }
               const scope = yield* protocol("scope", () =>
                 getScope(bindings.INDEX, "t3code", stats),
               );

@@ -404,7 +404,7 @@ export function fuzzyFiles(paths: readonly string[], query: string) {
       if (hasSub === 0) continue;
       const subseq = subsequenceScore(text, needleCodes, needleLen);
       if (subseq < 0) continue;
-      pushTopHit(heap, limit, paths[i]!, subseq + hasSub - lenPenalty[i]!, i);
+      pushTopHit(heap, limit, paths[i]!, subseq + (hasSub - lenPenalty[i]!), i);
     }
     // Non-contiguous matches stay strictly below 4*(L-1), so 100 contiguous hits above it are final.
     if (heap.length === limit && heap[0]!.score >= maxNonContiguous) {
@@ -454,8 +454,8 @@ export function fuzzyFiles(paths: readonly string[], query: string) {
     if (subseq < 0) continue;
     const score =
       subseq +
-      (text.startsWith(needle, baseStart[i]!) ? 100 : text.includes(needle) ? 50 : 0) -
-      lenPenalty[i]!;
+      ((text.startsWith(needle, baseStart[i]!) ? 100 : text.includes(needle) ? 50 : 0) -
+        lenPenalty[i]!);
     pushTopHit(heap, limit, paths[i]!, score, i);
   }
   heap.sort((a, b) => b.score - a.score || a.index - b.index);

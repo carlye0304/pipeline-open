@@ -63,27 +63,20 @@ export const makeGitSource = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const gitDirCache = new Map<string, { readonly gitDir: string; readonly commonDir: string }>();
-  const realDirCache = new Map<string, boolean>();
   const blobCache = new Map<string, string>();
+  const verifiedCommits = new Set<string>();
   let blobCacheChars = 0;
-
-  const isCanonicalDir = Effect.fn("ReadingPath.isCanonicalDir")(function* (dir: string) {
-    const cached = realDirCache.get(dir);
-    if (cached !== undefined) return cached;
-    const real = yield* fs.realPath(dir).pipe(Effect.orElseSucceed(() => null));
-    const ok = real === dir;
-    realDirCache.set(dir, ok);
-    if (realDirCache.size > 256) realDirCache.delete(realDirCache.keys().next().value!);
-    return ok;
-  });
 
   const readTextOrNull = (filePath: string) =>
     fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => null));
 
+  const rememberVerifiedCommit = (commonDir: string, sha: string) => {
+    const key = `${commonDir}\0${sha}`;
+    verifiedCommits.add(key);
+    if (verifiedCommits.size > 256) verifiedCommits.delete(verifiedCommits.values().next().value!);
+  };
+
   const resolveGitDirs = Effect.fn("ReadingPath.resolveGitDirs")(function* (cwd: string) {
-    const cached = gitDirCache.get(cwd);
-    if (cached) return cached;
     const dotGit = path.join(cwd, ".git");
     const stat = yield* fs.lstat(dotGit).pipe(Effect.orElseSucceed(() => null));
     if (!stat) return null;
@@ -102,31 +95,55 @@ export const makeGitSource = Effect.gen(function* () {
     } else {
       return null;
     }
-    const resolved = { gitDir, commonDir };
-    gitDirCache.set(cwd, resolved);
-    if (gitDirCache.size > 64) gitDirCache.delete(gitDirCache.keys().next().value!);
-    return resolved;
+    return { gitDir, commonDir };
   });
 
   const resolveHeadFast = Effect.fn("ReadingPath.resolveHeadFast")(function* (cwd: string) {
     const dirs = yield* resolveGitDirs(cwd);
     if (!dirs) return undefined;
+    // Bail out on reftable backends so `git rev-parse` stays authoritative.
+    if (
+      yield* fs
+        .exists(path.join(dirs.commonDir, "reftable"))
+        .pipe(Effect.orElseSucceed(() => false))
+    ) {
+      return undefined;
+    }
     const headRaw = (yield* readTextOrNull(path.join(dirs.gitDir, "HEAD")))?.trim();
     if (!headRaw) return undefined;
-    if (objectId.test(headRaw)) return headRaw;
+    if (objectId.test(headRaw)) {
+      return verifiedCommits.has(`${dirs.commonDir}\0${headRaw}`) ? headRaw : undefined;
+    }
     if (!headRaw.startsWith("ref:")) return undefined;
     const refName = headRaw.slice(4).trim();
-    if (!isSafeRefPath(refName)) return undefined;
-    const looseLocal = (yield* readTextOrNull(path.join(dirs.gitDir, refName)))?.trim();
-    if (looseLocal && objectId.test(looseLocal)) return looseLocal;
+    if (
+      !isSafeRefPath(refName) ||
+      !refName.startsWith("refs/heads/") ||
+      refName === "refs/heads/.invalid"
+    ) {
+      return undefined;
+    }
+    // If a loose ref file exists (even as a chained symref), never fall through to stale packed-refs.
+    const looseLocalRaw = yield* readTextOrNull(path.join(dirs.gitDir, refName));
+    if (looseLocalRaw !== null) {
+      const sha = looseLocalRaw.trim();
+      return objectId.test(sha) && verifiedCommits.has(`${dirs.commonDir}\0${sha}`)
+        ? sha
+        : undefined;
+    }
     if (dirs.commonDir !== dirs.gitDir) {
-      const looseCommon = (yield* readTextOrNull(path.join(dirs.commonDir, refName)))?.trim();
-      if (looseCommon && objectId.test(looseCommon)) return looseCommon;
+      const looseCommonRaw = yield* readTextOrNull(path.join(dirs.commonDir, refName));
+      if (looseCommonRaw !== null) {
+        const sha = looseCommonRaw.trim();
+        return objectId.test(sha) && verifiedCommits.has(`${dirs.commonDir}\0${sha}`)
+          ? sha
+          : undefined;
+      }
     }
     const packed = yield* readTextOrNull(path.join(dirs.commonDir, "packed-refs"));
     if (packed) {
       const found = findPackedRef(packed, refName);
-      if (found) return found;
+      if (found && verifiedCommits.has(`${dirs.commonDir}\0${found}`)) return found;
     }
     return undefined;
   });
@@ -168,7 +185,14 @@ export const makeGitSource = Effect.gen(function* () {
       { probe: true },
     );
     const sha = stdout.trim();
-    return exitCode === 0 && objectId.test(sha) ? sha : null;
+    if (exitCode === 0 && objectId.test(sha)) {
+      if (ref === "HEAD") {
+        const dirs = yield* resolveGitDirs(checkout.cwd);
+        if (dirs) rememberVerifiedCommit(dirs.commonDir, sha);
+      }
+      return sha;
+    }
+    return null;
   });
 
   const mergeBase = Effect.fn("ReadingPath.mergeBase")(function* (
@@ -212,12 +236,18 @@ export const makeGitSource = Effect.gen(function* () {
       }),
     );
     if (!stat || stat.type !== "File" || stat.size > BigInt(maxFileBytes)) return null;
-    if (!(yield* isCanonicalDir(path.dirname(absolute)))) return null;
-    const mtimeMs = Option.map(stat.mtime, (date) => date.getTime()).pipe(
+    const real = yield* fs.realPath(absolute).pipe(Effect.orElseSucceed(() => null));
+    if (real !== absolute) return null;
+    if (Option.isNone(stat.mtime) || Option.isNone(stat.ino)) return null;
+    const mtimeMs = stat.mtime.value.getTime();
+    if (!Number.isFinite(mtimeMs) || mtimeMs <= 0) return null;
+    const birthtimeMs = Option.map(stat.birthtime, (date) => date.getTime()).pipe(
       Option.getOrElse(() => -1),
     );
-    const ino = Option.getOrElse(stat.ino, () => -1);
-    return { stamp: `${mtimeMs}:${stat.size}:${ino}`, mtimeMs };
+    return {
+      stamp: `${mtimeMs}:${birthtimeMs}:${stat.size}:${stat.dev}:${stat.ino.value}:${stat.mode}`,
+      mtimeMs,
+    };
   });
 
   const worktreeFile = Effect.fn("ReadingPath.worktreeFile")(function* (
@@ -280,6 +310,11 @@ export const makeGitSource = Effect.gen(function* () {
     if (exitCode !== 0 || stdoutTruncated || stdout.includes("\0") || stdout.includes("\uFFFD"))
       return null;
     if (stdout.length <= MAX_BLOB_CACHE_CHARS) {
+      const prev = blobCache.get(cacheKey);
+      if (prev !== undefined) {
+        blobCacheChars -= prev.length;
+        blobCache.delete(cacheKey);
+      }
       blobCache.set(cacheKey, stdout);
       blobCacheChars += stdout.length;
       while (blobCache.size > MAX_BLOB_CACHE_ENTRIES || blobCacheChars > MAX_BLOB_CACHE_CHARS) {

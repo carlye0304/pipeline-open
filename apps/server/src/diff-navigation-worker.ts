@@ -80,15 +80,43 @@ function usageKind(node: ts.Node, entry: ts.ReferencedSymbolEntry): CodeLocation
 }
 
 const MAX_FILE_BYTES = 1024 * 1024;
-const MAX_INDEX_CHARS = 192_000_000;
+const MAX_CACHED_FILE_CHARS = 256 * 1024;
+const MAX_INDEX_CHARS = 80_000_000;
 const GRAM4_BUCKETS = 1 << 19;
 const GRAM4_MASK = GRAM4_BUCKETS - 1;
-const SATURATED_BUCKET_LIMIT = 2048;
+const SATURATED_BUCKET_LIMIT = 1024;
+const MAX_POSTING_ARRAYS = 262_144;
+const MAX_POSTING_ENTRIES = 12_000_000;
+const REBUILD_POSTINGS_THRESHOLD = 256;
 const SATURATED: number[] = [];
 const SMALL_WORKSPACE_STAT_LIMIT = 250;
 const IDENTIFIER_CHAR = /[\p{L}\d_$]/u;
-const NON_ASCII_CASED = /[\u00c0-\u052f\u1e00-\u24ff\uff21-\uff3a]/;
+const HAS_NON_ASCII = /[^\x00-\x7f]/;
+const NON_ASCII_CWL = /[\p{Changes_When_Lowercased}--[\x00-\x7f]]/v;
 const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/g;
+
+function readDecodedFile(file: string): string | undefined {
+  let buf: Buffer;
+  try {
+    buf = NodeFS.readFileSync(file);
+  } catch {
+    return undefined;
+  }
+  if (buf.length === 0) return "";
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return buf.subarray(3).toString("utf8");
+  }
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString("utf16le");
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const evenLen = (buf.length - 2) & ~1;
+    const swapped = Buffer.from(buf.subarray(2, 2 + evenLen));
+    swapped.swap16();
+    return swapped.toString("utf16le");
+  }
+  return buf.toString("utf8");
+}
 
 function foldAscii(code: number) {
   return code >= 65 && code <= 90 ? code + 32 : code;
@@ -104,22 +132,23 @@ function escapeRegExp(text: string) {
   return text.replace(REGEXP_SPECIAL, "\\$&");
 }
 
-function pushSorted(list: number[], value: number) {
+function pushSorted(list: number[], value: number): boolean {
   const len = list.length;
   if (len === 0 || list[len - 1]! < value) {
     list.push(value);
-    return;
+    return true;
   }
   let lo = 0;
   let hi = len - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
     const current = list[mid]!;
-    if (current === value) return;
+    if (current === value) return false;
     if (current < value) lo = mid + 1;
     else hi = mid - 1;
   }
   list.splice(lo, 0, value);
+  return true;
 }
 
 function intersectSorted(a: readonly number[], b: readonly number[]): number[] {
@@ -163,30 +192,33 @@ function intersectSorted(a: readonly number[], b: readonly number[]): number[] {
   return result;
 }
 
+let releaseActiveSearchIndex: (() => void) | null = null;
+
 function project(workspace: Workspace) {
   const { cwd, files } = workspace;
   const allowed = new Set(files);
   const changed = new Set(workspace.changed);
   const relative = (file: string) => slash(NodePath.relative(cwd, file));
   const absolute = (file: string) => NodePath.join(cwd, file);
-  const realDirCache = new Map<string, boolean>();
-  function isCanonicalDir(dir: string) {
-    const cached = realDirCache.get(dir);
-    if (cached !== undefined) return cached;
+  function isCanonicalDir(dir: string, dirCache?: Map<string, boolean>) {
+    if (dirCache) {
+      const cached = dirCache.get(dir);
+      if (cached !== undefined) return cached;
+    }
     let ok = false;
     try {
       ok = NodeFS.realpathSync(dir) === dir;
     } catch {
       ok = false;
     }
-    realDirCache.set(dir, ok);
+    dirCache?.set(dir, ok);
     return ok;
   }
-  function lstatReadable(file: string): NodeFS.Stats | null {
+  function lstatReadable(file: string, dirCache?: Map<string, boolean>): NodeFS.Stats | null {
     try {
       const stat = NodeFS.lstatSync(file);
       if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return null;
-      return isCanonicalDir(NodePath.dirname(file)) ? stat : null;
+      return isCanonicalDir(NodePath.dirname(file), dirCache) ? stat : null;
     } catch {
       return null;
     }
@@ -287,28 +319,38 @@ function project(workspace: Workspace) {
     };
   }
 
+  type PostingEntry = number | number[] | undefined;
+
   interface SearchIndex {
     readonly paths: string[];
     readonly absolutes: string[];
     readonly idByPath: Map<string, number>;
+    readonly knownDirs: Set<string>;
     readonly changedIds: number[];
     readonly allIds: number[];
     readonly rawTexts: (string | undefined)[];
+    readonly isAscii: Uint8Array;
     readonly stamps: Float64Array;
     readonly sizes: Float64Array;
-    readonly postings: (number[] | undefined)[];
+    readonly postings: PostingEntry[];
     readonly seenStamp: Uint16Array;
     readonly dirtyIds: Set<number>;
     watcher: NodeFS.FSWatcher | null;
     watchActive: boolean;
+    needsFullRefresh: boolean;
     seenGen: number;
     cachedChars: number;
+    postingArrays: number;
+    postingEntries: number;
+    reindexedCount: number;
   }
 
   let searchIndex: SearchIndex | null = null;
 
   function indexFileGrams(idx: SearchIndex, id: number, text: string, initialBuild: boolean) {
-    const source = NON_ASCII_CASED.test(text) ? text.toLowerCase() : text;
+    const hasNonAsciiCwl = NON_ASCII_CWL.test(text);
+    idx.isAscii[id] = hasNonAsciiCwl ? 0 : 1;
+    const source = hasNonAsciiCwl ? text.toLowerCase() : text;
     const len = source.length;
     if (len < 4) return;
     let gen = idx.seenGen + 1;
@@ -324,7 +366,7 @@ function project(workspace: Workspace) {
     let c2 = foldAscii(source.charCodeAt(2));
     for (let i = 3; i < len; i++) {
       const c3 = foldAscii(source.charCodeAt(i));
-      if (c3 === 10 || c3 === 13) {
+      if (c3 === 10) {
         if (i + 3 >= len) break;
         c0 = foldAscii(source.charCodeAt(i + 1));
         c1 = foldAscii(source.charCodeAt(i + 2));
@@ -332,21 +374,40 @@ function project(workspace: Workspace) {
         i += 3;
         continue;
       }
-      if (c0 !== 10 && c1 !== 10 && c2 !== 10 && c0 !== 13 && c1 !== 13 && c2 !== 13) {
+      if (c0 !== 10 && c1 !== 10 && c2 !== 10) {
         const key = gram4Hash(c0, c1, c2, c3);
         if (seen[key] !== gen) {
           seen[key] = gen;
-          const list = postings[key];
-          if (list === SATURATED) {
+          const entry = postings[key];
+          if (entry === SATURATED) {
             // Saturated common 4-gram; skipped during intersection.
-          } else if (list === undefined) {
-            postings[key] = [id];
-          } else if (list.length >= SATURATED_BUCKET_LIMIT) {
+          } else if (entry === undefined) {
+            postings[key] = id;
+          } else if (typeof entry === "number") {
+            if (entry !== id) {
+              if (
+                idx.postingArrays >= MAX_POSTING_ARRAYS ||
+                idx.postingEntries + 2 > MAX_POSTING_ENTRIES
+              ) {
+                postings[key] = SATURATED;
+              } else {
+                postings[key] = entry < id ? [entry, id] : [id, entry];
+                idx.postingArrays++;
+                idx.postingEntries += 2;
+              }
+            }
+          } else if (
+            entry.length >= SATURATED_BUCKET_LIMIT ||
+            idx.postingEntries + 1 > MAX_POSTING_ENTRIES
+          ) {
+            idx.postingArrays--;
+            idx.postingEntries -= entry.length;
             postings[key] = SATURATED;
           } else if (initialBuild) {
-            list.push(id);
-          } else {
-            pushSorted(list, id);
+            entry.push(id);
+            idx.postingEntries++;
+          } else if (pushSorted(entry, id)) {
+            idx.postingEntries++;
           }
         }
       }
@@ -356,33 +417,47 @@ function project(workspace: Workspace) {
     }
   }
 
+  function rebuildPostings(idx: SearchIndex, dirCache: Map<string, boolean>) {
+    idx.postings.fill(undefined);
+    idx.postingArrays = 0;
+    idx.postingEntries = 0;
+    idx.reindexedCount = 0;
+    for (let id = 0; id < idx.paths.length; id++) {
+      if (idx.stamps[id] === -1) continue;
+      const text = idx.rawTexts[id] ?? loadAndIndexFile(idx, id, true, undefined, dirCache, false);
+      if (text) indexFileGrams(idx, id, text, true);
+    }
+  }
+
   function loadAndIndexFile(
     idx: SearchIndex,
     id: number,
     initialBuild = false,
     preStat?: NodeFS.Stats | null,
+    dirCache?: Map<string, boolean>,
+    forceReload = false,
   ) {
     const file = idx.absolutes[id]!;
-    const stat = preStat !== undefined ? preStat : lstatReadable(file);
+    const stat = preStat !== undefined ? preStat : lstatReadable(file, dirCache);
     if (!stat) {
       const prev = idx.rawTexts[id];
       if (prev !== undefined) {
         idx.cachedChars -= prev.length;
         idx.rawTexts[id] = undefined;
       }
+      if (!initialBuild && idx.stamps[id]! >= 0) idx.reindexedCount++;
       idx.stamps[id] = -1;
       idx.sizes[id] = -1;
       return undefined;
     }
-    const unchanged = idx.stamps[id] === stat.mtimeMs && idx.sizes[id] === stat.size;
+    const unchanged =
+      !forceReload && idx.stamps[id] === stat.mtimeMs && idx.sizes[id] === stat.size;
     if (unchanged) {
       const cached = idx.rawTexts[id];
       if (cached !== undefined) return cached;
     }
-    let text: string;
-    try {
-      text = NodeFS.readFileSync(file, "utf8");
-    } catch {
+    const text = readDecodedFile(file);
+    if (text === undefined) {
       idx.stamps[id] = -1;
       idx.sizes[id] = -1;
       return undefined;
@@ -393,6 +468,7 @@ function project(workspace: Workspace) {
         idx.cachedChars -= prev.length;
         idx.rawTexts[id] = undefined;
       }
+      if (!initialBuild && idx.stamps[id]! >= 0) idx.reindexedCount++;
       idx.stamps[id] = stat.mtimeMs;
       idx.sizes[id] = stat.size;
       return undefined;
@@ -400,23 +476,34 @@ function project(workspace: Workspace) {
     if (unchanged) return text;
     const prev = idx.rawTexts[id];
     if (prev !== undefined) idx.cachedChars -= prev.length;
-    if (idx.cachedChars + text.length <= MAX_INDEX_CHARS) {
+    if (text.length <= MAX_CACHED_FILE_CHARS && idx.cachedChars + text.length <= MAX_INDEX_CHARS) {
       idx.rawTexts[id] = text;
       idx.cachedChars += text.length;
     } else {
       idx.rawTexts[id] = undefined;
     }
+    const hadPrevious = idx.stamps[id]! >= 0;
     idx.stamps[id] = stat.mtimeMs;
     idx.sizes[id] = stat.size;
+    if (!initialBuild && hadPrevious) idx.reindexedCount++;
     indexFileGrams(idx, id, text, initialBuild);
     return text;
   }
 
-  function ensureSearchIndex(): SearchIndex {
+  function clearSearchIndex() {
+    if (!searchIndex) return;
+    searchIndex.watcher?.close();
+    searchIndex = null;
+  }
+
+  function ensureSearchIndex(dirCache: Map<string, boolean>): SearchIndex {
     if (searchIndex) return searchIndex;
+    releaseActiveSearchIndex?.();
+    releaseActiveSearchIndex = clearSearchIndex;
     const paths: string[] = [];
     const absolutes: string[] = [];
     const idByPath = new Map<string, number>();
+    const knownDirs = new Set<string>();
     const changedIds: number[] = [];
     const allIds: number[] = [];
     for (const path of files) {
@@ -427,35 +514,59 @@ function project(workspace: Workspace) {
       idByPath.set(path, id);
       allIds.push(id);
       if (changed.has(path)) changedIds.push(id);
+      let slashAt = path.lastIndexOf("/");
+      while (slashAt > 0) {
+        const dir = path.slice(0, slashAt);
+        if (knownDirs.has(dir)) break;
+        knownDirs.add(dir);
+        slashAt = dir.lastIndexOf("/");
+      }
     }
     const idx: SearchIndex = {
       paths,
       absolutes,
       idByPath,
+      knownDirs,
       changedIds,
       allIds,
       rawTexts: new Array<string | undefined>(paths.length),
+      isAscii: new Uint8Array(paths.length),
       stamps: new Float64Array(paths.length).fill(-2),
       sizes: new Float64Array(paths.length).fill(-2),
-      postings: new Array<number[] | undefined>(GRAM4_BUCKETS),
+      postings: new Array<PostingEntry>(GRAM4_BUCKETS),
       seenStamp: new Uint16Array(GRAM4_BUCKETS),
       dirtyIds: new Set(),
       watcher: null,
       watchActive: false,
+      needsFullRefresh: false,
       seenGen: 0,
       cachedChars: 0,
+      postingArrays: 0,
+      postingEntries: 0,
+      reindexedCount: 0,
     };
     try {
-      const watcher = NodeFS.watch(cwd, { recursive: true }, (_event, filename) => {
+      const watcher = NodeFS.watch(cwd, { recursive: true }, (event, filename) => {
         if (!filename) {
+          idx.needsFullRefresh = true;
           idx.watchActive = false;
           return;
         }
-        const rel = slash(String(filename));
+        const rel = slash(String(filename)).replace(/\/+$/, "");
         const id = idx.idByPath.get(rel);
-        if (id !== undefined) idx.dirtyIds.add(id);
+        if (id !== undefined) {
+          idx.dirtyIds.add(id);
+          return;
+        }
+        if (idx.knownDirs.has(rel)) {
+          const prefix = rel + "/";
+          for (let i = 0; i < idx.paths.length; i++) {
+            if (idx.paths[i]!.startsWith(prefix)) idx.dirtyIds.add(i);
+          }
+        }
       });
       watcher.on("error", () => {
+        idx.needsFullRefresh = true;
         idx.watchActive = false;
       });
       watcher.unref?.();
@@ -465,29 +576,51 @@ function project(workspace: Workspace) {
       idx.watchActive = false;
     }
     for (let id = 0; id < paths.length; id++) {
-      loadAndIndexFile(idx, id, true);
+      loadAndIndexFile(idx, id, true, undefined, dirCache, false);
     }
     searchIndex = idx;
     return idx;
   }
 
-  function refreshBeforeSearch(idx: SearchIndex, changedOnly: boolean) {
+  function refreshBeforeSearch(
+    idx: SearchIndex,
+    changedOnly: boolean,
+    dirCache: Map<string, boolean>,
+  ) {
     if (changedOnly) {
-      for (const id of idx.changedIds) loadAndIndexFile(idx, id);
-      idx.dirtyIds.clear();
+      for (const id of idx.changedIds) {
+        const force = idx.dirtyIds.delete(id);
+        loadAndIndexFile(idx, id, false, undefined, dirCache, force);
+      }
       return;
     }
-    if (idx.paths.length <= SMALL_WORKSPACE_STAT_LIMIT || !idx.watchActive) {
-      for (let id = 0; id < idx.paths.length; id++) loadAndIndexFile(idx, id);
+    if (
+      idx.paths.length <= SMALL_WORKSPACE_STAT_LIMIT ||
+      !idx.watchActive ||
+      idx.needsFullRefresh
+    ) {
+      idx.needsFullRefresh = false;
+      for (let id = 0; id < idx.paths.length; id++) {
+        const force = idx.dirtyIds.delete(id);
+        loadAndIndexFile(idx, id, false, undefined, dirCache, force);
+      }
       idx.dirtyIds.clear();
-      return;
+    } else {
+      if (idx.dirtyIds.size > 0) {
+        const dirty = [...idx.dirtyIds];
+        idx.dirtyIds.clear();
+        for (const id of dirty) {
+          loadAndIndexFile(idx, id, false, undefined, dirCache, true);
+        }
+      }
+      if (idx.changedIds.length <= SMALL_WORKSPACE_STAT_LIMIT) {
+        for (const id of idx.changedIds) {
+          loadAndIndexFile(idx, id, false, undefined, dirCache, false);
+        }
+      }
     }
-    if (idx.dirtyIds.size > 0) {
-      for (const id of idx.dirtyIds) loadAndIndexFile(idx, id);
-      idx.dirtyIds.clear();
-    }
-    if (idx.changedIds.length <= SMALL_WORKSPACE_STAT_LIMIT) {
-      for (const id of idx.changedIds) loadAndIndexFile(idx, id);
+    if (idx.reindexedCount >= REBUILD_POSTINGS_THRESHOLD) {
+      rebuildPostings(idx, dirCache);
     }
   }
 
@@ -510,13 +643,15 @@ function project(workspace: Workspace) {
     let c2 = foldAscii(lowerQuery.charCodeAt(2));
     for (let i = 3; i < lowerQuery.length; i++) {
       const c3 = foldAscii(lowerQuery.charCodeAt(i));
-      const list = postings[gram4Hash(c0, c1, c2, c3)];
-      if (list === undefined) return [];
-      if (list !== SATURATED) {
-        if (list.length === 0) return [];
-        if (!seen.has(list)) {
-          seen.add(list);
-          lists.push(list);
+      const entry = postings[gram4Hash(c0, c1, c2, c3)];
+      if (entry === undefined) return [];
+      if (typeof entry === "number") {
+        lists.push([entry]);
+      } else if (entry !== SATURATED) {
+        if (entry.length === 0) return [];
+        if (!seen.has(entry)) {
+          seen.add(entry);
+          lists.push(entry);
         }
       }
       c0 = c1;
@@ -534,89 +669,28 @@ function project(workspace: Workspace) {
     return current;
   }
 
-  function search(
-    input: Pick<typeof SearchRequest.Type, "query" | "changed">,
-    mode: "text" | "identifier" | "supplemental" = "text",
-  ) {
-    if (!input.query || input.query.includes("\n")) return [];
-    const exact = mode !== "text";
-    const lowerQuery = input.query.toLowerCase();
-    const query = exact ? input.query : lowerQuery;
-    const useRegex = !exact && !NON_ASCII_CASED.test(input.query);
-    const regex = useRegex ? new RegExp(escapeRegExp(input.query), "ig") : null;
-    const idx = ensureSearchIndex();
-    refreshBeforeSearch(idx, input.changed);
-    const candidates = selectCandidates(idx, lowerQuery, input.changed);
-    const rows: CodeLocation[] = [];
-    for (let ci = 0; ci < candidates.length; ci++) {
-      const id = candidates[ci]!;
-      const path = idx.paths[id]!;
-      const text = loadAndIndexFile(idx, id);
-      if (!text) continue;
-      const commentsOnly = mode === "supplemental" && supported.test(path);
-      const scanner = commentsOnly
-        ? ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text)
-        : null;
-      if (regex) {
-        regex.lastIndex = 0;
-        let match = regex.exec(text);
-        if (!match) continue;
-        let lineNo = 1;
-        let countedUntil = 0;
-        while (match) {
-          const pos = match.index;
-          const lineStart = pos === 0 ? 0 : text.lastIndexOf("\n", pos - 1) + 1;
-          while (countedUntil < lineStart) {
-            const nl = text.indexOf("\n", countedUntil);
-            if (nl < 0 || nl >= lineStart) break;
-            lineNo++;
-            countedUntil = nl + 1;
-          }
-          const rawEnd = text.indexOf("\n", pos);
-          const lineEnd = rawEnd < 0 ? text.length : rawEnd;
-          const line = text.slice(lineStart, lineEnd);
-          const col = pos - lineStart;
-          rows.push(location(path, lineNo, col + 1, line));
-          if (rows.length === 300) return rows;
-          if (lineEnd >= text.length) break;
-          regex.lastIndex = lineEnd + 1;
-          match = regex.exec(text);
-        }
-        continue;
-      }
-      const haystack = exact ? text : text.toLowerCase();
-      let pos = haystack.indexOf(query);
-      if (pos < 0) continue;
-      if (!exact && haystack.length !== text.length) {
-        let offset = 0;
-        for (const [index, line] of text.split("\n").entries()) {
-          const start = offset;
-          offset += line.length + 1;
-          const lower = line.toLowerCase();
-          for (
-            let col = lower.indexOf(query);
-            col >= 0;
-            col = lower.indexOf(query, col + query.length)
-          ) {
-            if (scanner) {
-              while (scanner.getTextPos() <= start + col) scanner.scan();
-              const token = scanner.getToken();
-              if (
-                token !== ts.SyntaxKind.SingleLineCommentTrivia &&
-                token !== ts.SyntaxKind.MultiLineCommentTrivia
-              )
-                continue;
-            }
-            rows.push(location(path, index + 1, col + 1, line, scanner ? "comment" : undefined));
-            if (rows.length === 300) return rows;
-            break;
-          }
-        }
-        continue;
-      }
+  function searchInFile(
+    path: string,
+    text: string,
+    isAscii: boolean,
+    exact: boolean,
+    query: string,
+    regex: RegExp | null,
+    mode: "text" | "identifier" | "supplemental",
+    rows: CodeLocation[],
+  ): boolean {
+    const commentsOnly = mode === "supplemental" && supported.test(path);
+    const scanner = commentsOnly
+      ? ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text)
+      : null;
+    if (regex && isAscii) {
+      regex.lastIndex = 0;
+      let match = regex.exec(text);
+      if (!match) return false;
       let lineNo = 1;
       let countedUntil = 0;
-      while (pos >= 0) {
+      while (match) {
+        const pos = match.index;
         const lineStart = pos === 0 ? 0 : text.lastIndexOf("\n", pos - 1) + 1;
         while (countedUntil < lineStart) {
           const nl = text.indexOf("\n", countedUntil);
@@ -628,28 +702,122 @@ function project(workspace: Workspace) {
         const lineEnd = rawEnd < 0 ? text.length : rawEnd;
         const line = text.slice(lineStart, lineEnd);
         const col = pos - lineStart;
-        const boundaryBlocked =
-          exact &&
-          (IDENTIFIER_CHAR.test(line[col - 1] ?? "") ||
-            IDENTIFIER_CHAR.test(line[col + query.length] ?? ""));
-        let commentBlocked = false;
-        if (!boundaryBlocked && scanner) {
-          while (scanner.getTextPos() <= pos) scanner.scan();
-          const token = scanner.getToken();
-          commentBlocked =
-            token !== ts.SyntaxKind.SingleLineCommentTrivia &&
-            token !== ts.SyntaxKind.MultiLineCommentTrivia;
-        }
-        if (!boundaryBlocked && !commentBlocked) {
-          rows.push(location(path, lineNo, col + 1, line, scanner ? "comment" : undefined));
-          if (rows.length === 300) return rows;
-          if (!exact) {
-            if (lineEnd >= text.length) break;
-            pos = haystack.indexOf(query, lineEnd + 1);
-            continue;
+        rows.push(location(path, lineNo, col + 1, line));
+        if (rows.length === 300) return true;
+        if (lineEnd >= text.length) break;
+        regex.lastIndex = lineEnd + 1;
+        match = regex.exec(text);
+      }
+      return false;
+    }
+    const haystack = exact ? text : text.toLowerCase();
+    let pos = haystack.indexOf(query);
+    if (pos < 0) return false;
+    if (!exact && haystack.length !== text.length) {
+      let offset = 0;
+      for (const [index, line] of text.split("\n").entries()) {
+        const start = offset;
+        offset += line.length + 1;
+        const lower = line.toLowerCase();
+        for (
+          let col = lower.indexOf(query);
+          col >= 0;
+          col = lower.indexOf(query, col + query.length)
+        ) {
+          if (scanner) {
+            while (scanner.getTextPos() <= start + col) scanner.scan();
+            const token = scanner.getToken();
+            if (
+              token !== ts.SyntaxKind.SingleLineCommentTrivia &&
+              token !== ts.SyntaxKind.MultiLineCommentTrivia
+            )
+              continue;
           }
+          rows.push(location(path, index + 1, col + 1, line, scanner ? "comment" : undefined));
+          if (rows.length === 300) return true;
+          break;
         }
-        pos = haystack.indexOf(query, pos + query.length);
+      }
+      return false;
+    }
+    let lineNo = 1;
+    let countedUntil = 0;
+    while (pos >= 0) {
+      const lineStart = pos === 0 ? 0 : text.lastIndexOf("\n", pos - 1) + 1;
+      while (countedUntil < lineStart) {
+        const nl = text.indexOf("\n", countedUntil);
+        if (nl < 0 || nl >= lineStart) break;
+        lineNo++;
+        countedUntil = nl + 1;
+      }
+      const rawEnd = text.indexOf("\n", pos);
+      const lineEnd = rawEnd < 0 ? text.length : rawEnd;
+      const line = text.slice(lineStart, lineEnd);
+      const col = pos - lineStart;
+      const boundaryBlocked =
+        exact &&
+        (IDENTIFIER_CHAR.test(line[col - 1] ?? "") ||
+          IDENTIFIER_CHAR.test(line[col + query.length] ?? ""));
+      let commentBlocked = false;
+      if (!boundaryBlocked && scanner) {
+        while (scanner.getTextPos() <= pos) scanner.scan();
+        const token = scanner.getToken();
+        commentBlocked =
+          token !== ts.SyntaxKind.SingleLineCommentTrivia &&
+          token !== ts.SyntaxKind.MultiLineCommentTrivia;
+      }
+      if (!boundaryBlocked && !commentBlocked) {
+        rows.push(location(path, lineNo, col + 1, line, scanner ? "comment" : undefined));
+        if (rows.length === 300) return true;
+        if (!exact) {
+          if (lineEnd >= text.length) break;
+          pos = haystack.indexOf(query, lineEnd + 1);
+          continue;
+        }
+      }
+      pos = haystack.indexOf(query, pos + query.length);
+    }
+    return false;
+  }
+
+  function search(
+    input: Pick<typeof SearchRequest.Type, "query" | "changed">,
+    mode: "text" | "identifier" | "supplemental" = "text",
+  ) {
+    if (!input.query || input.query.includes("\n")) return [];
+    const exact = mode !== "text";
+    const lowerQuery = input.query.toLowerCase();
+    const query = exact ? input.query : lowerQuery;
+    const queryIsAscii = !HAS_NON_ASCII.test(input.query);
+    const regex = !exact && queryIsAscii ? new RegExp(escapeRegExp(input.query), "ig") : null;
+    const dirCache = new Map<string, boolean>();
+    const rows: CodeLocation[] = [];
+
+    // Avoid building the full workspace index when only changed files are searched on a cold worker.
+    if (input.changed && searchIndex === null) {
+      for (const path of files) {
+        if (!changed.has(path) || !searchable.test(path)) continue;
+        const file = absolute(path);
+        if (!lstatReadable(file, dirCache)) continue;
+        const text = readDecodedFile(file);
+        if (!text || text.includes("\0")) continue;
+        if (searchInFile(path, text, !NON_ASCII_CWL.test(text), exact, query, regex, mode, rows)) {
+          return rows;
+        }
+      }
+      return rows;
+    }
+
+    const idx = ensureSearchIndex(dirCache);
+    refreshBeforeSearch(idx, input.changed, dirCache);
+    const candidates = selectCandidates(idx, lowerQuery, input.changed);
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const id = candidates[ci]!;
+      const path = idx.paths[id]!;
+      const text = loadAndIndexFile(idx, id, false, undefined, dirCache, false);
+      if (!text) continue;
+      if (searchInFile(path, text, idx.isAscii[id] === 1, exact, query, regex, mode, rows)) {
+        return rows;
       }
     }
     return rows;
@@ -829,7 +997,8 @@ function project(workspace: Workspace) {
     inspect,
     search,
     dispose: () => {
-      searchIndex?.watcher?.close();
+      if (releaseActiveSearchIndex === clearSearchIndex) releaseActiveSearchIndex = null;
+      clearSearchIndex();
       for (const service of services.values()) service.dispose();
     },
   };

@@ -644,7 +644,6 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
       nested: [
         "agentFeedback",
         "cloudSpeechCredentials",
-        "observability",
         "sourceControlWritingStyle",
         "storageCleanup",
       ],
@@ -753,9 +752,6 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(sparseCustom).not.toHaveProperty("projectAgentBrowserAccessOverrides");
     expect(sparseCustom).not.toHaveProperty("projectScriptOverrides");
     expect(sparseCustom.storageCleanup).toEqual({ worktreeOnMerge: true, logsAfterDays: 14 });
-    expect(sparseCustom.observability).toEqual({
-      otlpTracesUrl: "https://collector.example.test/v1/traces",
-    });
 
     const roundTripped = decodeSparseServerSettings(JSON.parse(JSON.stringify(sparseCustom)));
     expect(roundTripped).toEqual(customSettings);
@@ -865,8 +861,16 @@ describe("sparse ServerSettings wire encoding", () => {
       observability: {
         logsDirectoryPath: "/tmp/logs",
         localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
       },
       sparseSettings: { defaultAutoPull: true },
+    });
+    expect(compact.observability).toEqual({
+      logsDirectoryPath: "/tmp/logs",
+      localTracingEnabled: false,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
     });
     expect(compact.settings.defaultAutoPull).toBe(true);
     expect(compact.settings.enableProviderUpdateChecks).toBe(true);
@@ -901,6 +905,29 @@ describe("sparse ServerSettings wire encoding", () => {
       otlpLogsEnabled: false,
     },
   };
+
+  it("defaults omitted legacy OTLP observability booleans to false on decode", () => {
+    const decodedLegacyCompat = decodeServerConfigStreamEvent({
+      version: 1,
+      type: "compactSnapshot",
+      config: {
+        ...baseCompactConfig,
+        observability: {
+          logsDirectoryPath: "/tmp/logs",
+          localTracingEnabled: true,
+        },
+        sparseSettings: {},
+      },
+    });
+    expect(
+      decodedLegacyCompat.type === "compactSnapshot" && decodedLegacyCompat.config.observability,
+    ).toEqual({
+      logsDirectoryPath: "/tmp/logs",
+      localTracingEnabled: true,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+    });
+  });
 
   it("rejects compactSnapshot payloads that omit both settings and sparseSettings", () => {
     expect(() =>

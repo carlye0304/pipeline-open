@@ -154,7 +154,7 @@ export const feedbackCommand = Command.make("feedback", {
   ),
 }).pipe(
   Command.withDescription(
-    "Send feedback about Pipeline to the Pipeline team. Set Agent feedback to Automatic in Settings > Maintenance to send from the CLI. To review a report first, ask your agent in a thread.",
+    "Save a local feedback report about Pipeline on this machine (view with `pipeline feedback list`). Set Agent feedback to Automatic in Settings > Maintenance to save directly from the CLI, or ask your agent in a thread to review a report first.",
   ),
   Command.withHandler(({ baseDir, kind, subject, expected, actual, workaround }) =>
     withThreadTools(
