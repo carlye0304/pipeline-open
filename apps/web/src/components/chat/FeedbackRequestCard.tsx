@@ -6,6 +6,7 @@ import {
   feedbackPreviewFields,
   feedbackRequestDisplay,
   feedbackRequestFailureMessage,
+  feedbackRequestIsLocal,
   type FeedbackRequestItem,
   feedbackTraceLines,
   feedbackTraceSummary,
@@ -28,7 +29,8 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Switch } from "../ui/switch";
 import { WorkLogButton } from "./WorkLog";
 
-const TITLE = msg("Feedback for the Pipeline team");
+const LOCAL_TITLE = msg("Local feedback report");
+const REMOTE_TITLE = msg("Feedback for the Pipeline team");
 
 export function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -37,7 +39,11 @@ export function FeedbackRequestCard(props: {
 }) {
   const m = useMessages();
   const { item } = props;
-  const display = feedbackRequestDisplay(item, props.visibility, m);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const serverLocalOnly = serverConfig?.environment.capabilities.localAgentFeedback === true;
+  const localOnly = feedbackRequestIsLocal(item, serverLocalOnly);
+  const title = localOnly ? LOCAL_TITLE : REMOTE_TITLE;
+  const display = feedbackRequestDisplay(item, props.visibility, m, serverLocalOnly);
   if (display.kind !== "pending") {
     const Icon =
       display.kind === "pending-elsewhere"
@@ -53,7 +59,7 @@ export function FeedbackRequestCard(props: {
               icon={<Icon className="size-3.5 text-icon-muted" aria-hidden />}
               label={
                 <>
-                  {m(TITLE)} · {display.label}
+                  {m(title)} · {display.label}
                 </>
               }
               trailing={<ChevronDownIcon className="size-3.5 text-icon-muted" aria-hidden />}
@@ -68,12 +74,21 @@ export function FeedbackRequestCard(props: {
       </Collapsible>
     );
   }
-  return <PendingFeedbackRequest environmentId={props.environmentId} item={item} />;
+  return (
+    <PendingFeedbackRequest
+      environmentId={props.environmentId}
+      item={item}
+      localOnly={localOnly}
+      title={title}
+    />
+  );
 }
 
 function PendingFeedbackRequest(props: {
   readonly environmentId: EnvironmentId;
   readonly item: FeedbackRequestItem;
+  readonly localOnly: boolean;
+  readonly title: string;
 }) {
   const m = useMessages();
   const answer = useAtomCommand(serverEnvironment.answerFeedbackRequest, {
@@ -118,18 +133,30 @@ function PendingFeedbackRequest(props: {
   return (
     <section
       data-v2-item-type={props.item.type}
-      aria-label={m(TITLE)}
+      aria-label={m(props.title)}
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
     >
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 pb-1">
         <MessageSquareIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
         <h3 className="min-w-0 flex-1 text-sm font-medium text-foreground">
-          <T>Send this report to the Pipeline team?</T>
+          {props.localOnly ? (
+            <T>Save this feedback report locally?</T>
+          ) : (
+            <T>Send this report to the Pipeline team?</T>
+          )}
         </h3>
       </div>
       <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">
         <p className="min-w-0 px-1 text-xs text-muted-foreground">
-          <T>This is everything that leaves your machine. Nothing is sent unless you press Send.</T>
+          {props.localOnly ? (
+            <T>
+              Saved only on this machine (view with pipeline feedback list). Nothing is uploaded.
+            </T>
+          ) : (
+            <T>
+              This is everything that leaves your machine. Nothing is sent unless you press Send.
+            </T>
+          )}
         </p>
         {props.item.conversationTrace !== undefined ? (
           <label className="flex min-w-0 items-center justify-between gap-3 px-1">
@@ -158,12 +185,16 @@ function PendingFeedbackRequest(props: {
           </p>
         ) : !canAnswer ? (
           <p className="px-1 text-xs text-muted-foreground">
-            <T>Only someone who can run agents on this machine can send or decline it.</T>
+            {props.localOnly ? (
+              <T>Only someone who can run agents on this machine can save or decline it.</T>
+            ) : (
+              <T>Only someone who can run agents on this machine can send or decline it.</T>
+            )}
           </p>
         ) : null}
         <div className="flex flex-wrap items-center justify-end gap-1">
           <Button type="button" disabled={disabled} onClick={() => void send("send")}>
-            <T>Send</T>
+            {props.localOnly ? <T>Save</T> : <T>Send</T>}
           </Button>
           <Button
             type="button"
@@ -171,7 +202,7 @@ function PendingFeedbackRequest(props: {
             disabled={disabled}
             onClick={() => void send("decline")}
           >
-            <T>Don't send</T>
+            {props.localOnly ? <T>Don't save</T> : <T>Don't send</T>}
           </Button>
         </div>
       </div>

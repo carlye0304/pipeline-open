@@ -749,6 +749,13 @@ function itemSummary(
   if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
+  if (item.type === "feedback_request") {
+    return resolve(
+      item.delivery === "local"
+        ? msg("Local feedback report")
+        : msg("Feedback for the Pipeline team"),
+    );
+  }
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -797,8 +804,6 @@ function itemSummary(
       return resolve(msg("Thread created"));
     case "secret_request":
       return item.label;
-    case "feedback_request":
-      return resolve(msg("Feedback for the Pipeline team"));
     case "handoff_request":
       return resolve(msg("Move this thread"));
     case "link_request":

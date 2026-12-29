@@ -14,25 +14,42 @@ export type FeedbackRequestDisplay =
   | { readonly kind: "pending-elsewhere"; readonly label: string }
   | { readonly kind: "answered"; readonly outcome: "sent" | "not-sent"; readonly label: string };
 
+export function feedbackRequestIsLocal(
+  item: Pick<FeedbackRequestItem, "feedbackStatus" | "delivery">,
+  serverLocalOnly = false,
+): boolean {
+  return item.feedbackStatus === "pending" ? serverLocalOnly : item.delivery === "local";
+}
+
 export function feedbackRequestDisplay(
-  item: Pick<FeedbackRequestItem, "feedbackStatus">,
+  item: Pick<FeedbackRequestItem, "feedbackStatus" | "delivery">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
+  serverLocalOnly = false,
 ): FeedbackRequestDisplay {
+  const localOnly = feedbackRequestIsLocal(item, serverLocalOnly);
   switch (item.feedbackStatus) {
     case "pending":
       return visibility === "local"
         ? { kind: "pending" }
         : { kind: "pending-elsewhere", label: resolve(msg("Waiting in the original thread")) };
     case "sent":
-      return { kind: "answered", outcome: "sent", label: resolve(msg("Sent")) };
+      return {
+        kind: "answered",
+        outcome: "sent",
+        label: resolve(localOnly ? msg("Saved locally") : msg("Sent")),
+      };
     case "declined":
-      return { kind: "answered", outcome: "not-sent", label: resolve(msg("Not sent")) };
+      return {
+        kind: "answered",
+        outcome: "not-sent",
+        label: resolve(localOnly ? msg("Not saved") : msg("Not sent")),
+      };
     case "cancelled":
       return {
         kind: "answered",
         outcome: "not-sent",
-        label: resolve(msg("Closed without sending")),
+        label: resolve(localOnly ? msg("Closed without saving") : msg("Closed without sending")),
       };
   }
 }

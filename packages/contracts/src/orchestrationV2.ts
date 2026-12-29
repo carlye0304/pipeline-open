@@ -9,6 +9,7 @@ import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
+  AgentFeedbackDelivery,
   AgentFeedbackPreview,
   AgentFeedbackRequestStatus,
   AgentFeedbackTrace,
@@ -2290,6 +2291,7 @@ const OrchestrationV2FeedbackRequestFields = {
   /** The preview's trace with message text, sent instead if the user includes the conversation. */
   conversationTrace: Schema.optionalKey(AgentFeedbackTrace),
   feedbackStatus: AgentFeedbackRequestStatus,
+  delivery: Schema.optionalKey(AgentFeedbackDelivery),
 } as const;
 
 /** Stored tool starts can lack `input`: a provider may leave the arguments out of its first frame. */
@@ -4545,6 +4547,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     preview: AgentFeedbackPreview,
     conversationTrace: Schema.optionalKey(AgentFeedbackTrace),
     feedbackStatus: AgentFeedbackRequestStatus,
+    delivery: Schema.optionalKey(AgentFeedbackDelivery),
   }),
   /** Internal so no client can mark a move accepted without the move starting. */
   Schema.Struct({

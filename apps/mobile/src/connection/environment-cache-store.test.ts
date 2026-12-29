@@ -322,7 +322,6 @@ function storedServerConfig(cwd: string) {
         localTracingEnabled: false,
         otlpTracesEnabled: false,
         otlpMetricsEnabled: false,
-        otlpLogsEnabled: false,
       },
       settings: {},
     },

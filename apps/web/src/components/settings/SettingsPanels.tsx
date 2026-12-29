@@ -3,7 +3,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
-import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import {
@@ -76,7 +75,7 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState, useRunningAppVersion } from "../../state/desktopUpdate";
-import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -1323,10 +1322,6 @@ export function GeneralSettingsPanel() {
             </Select>
           }
         />
-      </SettingsSection>
-
-      <SettingsSection id="privacy" title={gt`Privacy & telemetry`}>
-        <TelemetrySettings />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -2586,7 +2581,16 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   "on-request": msg("When I ask"),
   auto: msg("Automatic"),
 };
-const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+const LOCAL_AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+  off: msg("Agents save no feedback reports."),
+  "on-request": msg(
+    "When you ask, agents show you a short report about Pipeline and save it locally on this machine if you approve.",
+  ),
+  auto: msg(
+    "Agents also save local reports of Pipeline problems they hit on their own, such as a Pipeline tool that failed.",
+  ),
+};
+const REMOTE_AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
   off: msg("Agents send no feedback to the Pipeline team."),
   "on-request": msg(
     "When you ask, agents show you a short report about Pipeline and send it to the Pipeline team if you approve.",
@@ -2613,6 +2617,12 @@ function AgentFeedbackRow() {
     )
   )
     return null;
+  const allLocalOnly = connectedEnvironments.every(
+    (environment) => environment.serverConfig?.environment.capabilities.localAgentFeedback === true,
+  );
+  const modeDescriptions = allLocalOnly
+    ? LOCAL_AGENT_FEEDBACK_MODE_DESCRIPTIONS
+    : REMOTE_AGENT_FEEDBACK_MODE_DESCRIPTIONS;
   return (
     <SettingsRow
       serverScoped
@@ -2621,7 +2631,7 @@ function AgentFeedbackRow() {
       description={
         mixed
           ? gt`The selected machines use different agent feedback modes.`
-          : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
+          : m(modeDescriptions[settings.agentFeedback.mode])
       }
       control={
         <Select
@@ -2799,11 +2809,9 @@ export function AboutSettingsPanel() {
   const subsection = useSettingsSubsection();
   const setting = useSearchableSetting();
   const gt = useGT();
-  const messages = useMessages();
   const primaryPolicy = usePrimaryManagedPolicy();
   // The Welcome page sets up this computer, so it needs one.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
   return (
     <SettingsPageContainer>
       <SettingsSection {...subsection("about")}>
@@ -2859,11 +2867,7 @@ export function AboutSettingsPanel() {
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow
           {...setting("privacy-policy")}
-          description={
-            telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data Pipeline collects.`
-              : gt`How we handle your data. ${{ telemetryOff }}`
-          }
+          description={gt`How we handle your data.`}
           control={
             <Button
               render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}

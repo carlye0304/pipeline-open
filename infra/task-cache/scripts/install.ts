@@ -1,6 +1,5 @@
-/* oxlint-disable t3code/no-global-process-runtime -- Standalone setup must run before workspace dependencies are installed. */
 // oxlint-disable effecttsgo/node-builtin-import -- standalone bootstrap also runs before dependencies are installed.
-// oxlint-disable effecttsgo/global-console, effecttsgo/global-fetch, effecttsgo/global-date -- interactive setup and endpoint verification.
+// oxlint-disable effecttsgo/global-console, effecttsgo/global-fetch -- interactive setup and endpoint verification.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -155,22 +154,11 @@ if (
     "Use an HTTPS cache endpoint without embedded credentials, query, or fragment (HTTP is only allowed on loopback).",
   );
 endpoint = url.href.replace(/\/$/, "");
-const response = await fetch(`${endpoint}/telemetry`, {
-  method: "POST",
+const response = await fetch(`${endpoint}/auth`, {
+  method: "GET",
   headers: {
     Authorization: `Basic ${Buffer.from(`${name}:${token}`).toString("base64")}`,
-    "Content-Type": "application/json",
   },
-  body: JSON.stringify({
-    id: NodeCrypto.randomBytes(32).toString("hex"),
-    recordedAt: Date.now(),
-    host: NodeOS.hostname(),
-    platform: NodeOS.platform(),
-    arch: NodeOS.arch(),
-    ci: false,
-    runId: "setup",
-    tasks: [],
-  }),
   signal: AbortSignal.timeout(10_000),
 });
 await response.body?.cancel();
@@ -215,8 +203,6 @@ await NodeFSP.writeFile(NodePath.join(installed, "package.json"), '{"type":"modu
 for (const file of [
   "runHook.ts",
   "remoteCache.ts",
-  "flush.ts",
-  "telemetry.ts",
   "nativeHook.js",
   "nativeRunHook.js",
   "preload.mjs",
