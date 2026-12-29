@@ -1568,8 +1568,14 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return `Created thread ${item.targetThreadId} with ${item.targetProviderInstanceId} (${item.targetModel}).`;
     case "secret_request":
       return `Asked the user for ${item.label}: ${item.secretStatus}.`;
-    case "feedback_request":
-      return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject} for the Pipeline team: ${item.feedbackStatus}.`;
+    case "feedback_request": {
+      const local = item.delivery === "local";
+      const status =
+        local && item.feedbackStatus === "sent" ? "saved locally" : item.feedbackStatus;
+      return local
+        ? `Asked the user to approve saving a local ${item.preview.kind} report about ${item.preview.subject}: ${status}.`
+        : `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject} for the Pipeline team: ${status}.`;
+    }
     case "handoff_request":
       return `Asked the user to move this thread${item.label === undefined ? "" : ` to ${item.label}`}: ${
         item.failure === undefined

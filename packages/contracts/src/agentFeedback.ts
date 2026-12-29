@@ -50,6 +50,9 @@ export const AgentFeedbackRequestStatus = Schema.Literals([
 ]);
 export type AgentFeedbackRequestStatus = typeof AgentFeedbackRequestStatus.Type;
 
+export const AgentFeedbackDelivery = Schema.Literals(["local", "remote"]);
+export type AgentFeedbackDelivery = typeof AgentFeedbackDelivery.Type;
+
 export const AgentFeedbackAnswerInput = Schema.Struct({
   threadId: ThreadId,
   turnItemId: TurnItemId,
@@ -63,7 +66,7 @@ const AGENT_FEEDBACK_REQUEST_FAILURE_MESSAGES = {
   load_failed: "Could not load the feedback report.",
   not_found: "This feedback report no longer exists.",
   already_answered: "This feedback report was already answered.",
-  feedback_off: "Agent feedback is off, so this report was not sent.",
+  feedback_off: "Agent feedback is off, so this report was not saved.",
   record_failed: "Could not record your answer.",
 } as const;
 

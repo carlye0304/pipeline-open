@@ -5,6 +5,7 @@ import {
   feedbackPreviewFields,
   feedbackRequestDisplay,
   feedbackRequestFailureMessage,
+  feedbackRequestIsLocal,
   type FeedbackRequestItem,
   feedbackTraceLines,
   feedbackTraceSummary,
@@ -461,7 +462,8 @@ function PendingSecretRequest(props: {
   );
 }
 
-const FEEDBACK_TITLE = msg("Feedback for the Pipeline team");
+const LOCAL_FEEDBACK_TITLE = msg("Local feedback report");
+const REMOTE_FEEDBACK_TITLE = msg("Feedback for the Pipeline team");
 
 function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -470,10 +472,20 @@ function FeedbackRequestCard(props: {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
   const [open, setOpen] = useState(false);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   if (item.type !== "feedback_request") return null;
-  const display = feedbackRequestDisplay(item, visibility, m);
+  const serverLocalOnly = serverConfig?.environment.capabilities.localAgentFeedback === true;
+  const localOnly = feedbackRequestIsLocal(item, serverLocalOnly);
+  const title = localOnly ? LOCAL_FEEDBACK_TITLE : REMOTE_FEEDBACK_TITLE;
+  const display = feedbackRequestDisplay(item, visibility, m, serverLocalOnly);
   if (display.kind === "pending") {
-    return <PendingFeedbackRequest environmentId={props.environmentId} item={item} />;
+    return (
+      <PendingFeedbackRequest
+        environmentId={props.environmentId}
+        item={item}
+        localOnly={localOnly}
+      />
+    );
   }
   return (
     <View layout={{ gap: 8 }}>
@@ -485,7 +497,7 @@ function FeedbackRequestCard(props: {
               ? "checkmark"
               : "minus"
         }
-        label={`${m(FEEDBACK_TITLE)} · ${display.label}`}
+        label={`${m(title)} · ${display.label}`}
         onPress={() => setOpen((value) => !value)}
       />
       {open ? (
@@ -500,6 +512,7 @@ function FeedbackRequestCard(props: {
 function PendingFeedbackRequest(props: {
   readonly environmentId: EnvironmentId;
   readonly item: FeedbackRequestItem;
+  readonly localOnly: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -543,13 +556,21 @@ function PendingFeedbackRequest(props: {
     <Card>
       <View layout={{ gap: 4 }}>
         <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
-          {m(msg("Send this report to the Pipeline team?"))}
+          {m(
+            props.localOnly
+              ? msg("Save this feedback report locally?")
+              : msg("Send this report to the Pipeline team?"),
+          )}
         </Text>
         <RequestNote>
           {m(
-            msg(
-              "This is everything that leaves your machine. Nothing is sent unless you tap Send.",
-            ),
+            props.localOnly
+              ? msg(
+                  "Saved only on this machine (view with pipeline feedback list). Nothing is uploaded.",
+                )
+              : msg(
+                  "This is everything that leaves your machine. Nothing is sent unless you tap Send.",
+                ),
           )}
         </RequestNote>
       </View>
@@ -574,18 +595,22 @@ function PendingFeedbackRequest(props: {
         <RequestError message={error} />
       ) : !canAnswer ? (
         <RequestNote>
-          {m(msg("Only someone who can run agents on this machine can send or decline it."))}
+          {m(
+            props.localOnly
+              ? msg("Only someone who can run agents on this machine can save or decline it.")
+              : msg("Only someone who can run agents on this machine can send or decline it."),
+          )}
         </RequestNote>
       ) : null}
       <Button
-        label={m(msg("Send"))}
+        label={m(props.localOnly ? msg("Save") : msg("Send"))}
         tone="primary"
         fullWidth
         disabled={disabled}
         onPress={() => void send("send")}
       />
       <Button
-        label={m(msg("Don't send"))}
+        label={m(props.localOnly ? msg("Don't save") : msg("Don't send"))}
         tone="text"
         fullWidth
         disabled={disabled}
