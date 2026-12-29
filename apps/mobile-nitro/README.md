@@ -21,17 +21,18 @@ Native modules in `Modules/`:
   set up, since they need the `app.t3.codes` association file.
   `src/connection/cache.ts` keeps client-runtime's shell, thread and server-config records as files
   under `Library/Caches` (the RN app keeps them in SQLite), so a thread opened after a relaunch
-  paints from its cached snapshot during the push. Android stubs the files as empty.
+  paints from its cached snapshot during the push (with Kotlin file cache implementations on Android).
 - `T3Voice`: the composer's dictation, run by client-runtime's `VoiceInputController` like
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
-  (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
-  transcription fallback yet, and pool simulators cannot record (the host has no microphone).
+  (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`, with environment server
+  transcription fallback (`src/features/voice/environmentTranscriber.ts`). Pool simulators cannot
+  record (the host has no microphone).
 - `T3Clerk`: clerk-ios 1.8.1, the version `@clerk/expo-native-components` pins, with its native
-  `AuthView`.
-- `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
+  `AuthView` (and Android Compose/Clerk support in `Modules/T3Clerk/android`).
+- `T3UIKit`: keyboard avoidance, sheets and scroll edge effects not exposed directly by Nitro UI `0.6.1`.
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
   registry) in a navigation controller page sheet with a native search field;
-  the model picker reuses one such root. alpha.17's stack only pushes, so the routes `apps/mobile`
+  the model picker reuses one such root. Nitro UI's stack only pushes, so the routes `apps/mobile`
   presents as sheets or modals go through `src/navigation/createSheetSplitNavigator.tsx`: our patch
   exports the library's stack parts, and each presented route, with the cards pushed after it,
   renders its own native stack inside a `ModalScreen`. React detaches that host's ref before it
@@ -41,12 +42,13 @@ Native modules in `Modules/`:
   `KeyboardInsetView` follows `keyboardLayoutGuide` in its own layout pass, which UIKit runs
   inside the keyboard's animation and during interactive dismissal; the composer and the thread
   list's inset move there, not from JS keyboard events, which arrive late and with the wrong curve.
-  `WebView` is a WKWebView for HTML renders, MCP apps and the legal pages. It has no API to run
-  script on demand: `postToPage` delivers a JSON value as a `message` event, and only the top
-  frame reaches the native bridge, so the MCP relay page (`features/thread/McpApp.tsx`) keeps
-  `apps/mobile`'s sandboxed-iframe and secret-envelope model unchanged. Android is a stub.
+  `WebView` wraps `WKWebView` on iOS and `android.webkit.WebView` on Android for HTML renders, MCP
+  apps and the legal pages. It has no API to run script on demand: `postToPage` delivers a JSON
+  value as a `message` event, and only the top frame reaches the native bridge, so the MCP relay
+  page (`features/thread/McpApp.tsx`) keeps `apps/mobile`'s sandboxed-iframe and secret-envelope
+  model unchanged.
 - `T3Markdown`: the renderer from the enriched-markdown fork that `apps/mobile` uses, as a Nitro
-  view. `scripts/vendor.sh` extracts the fork's iOS and C++ sources from
+  view. `Modules/T3Markdown/scripts/vendor.sh` extracts the fork's iOS and C++ sources from
   `apps/mobile/deps/*.tgz` into the module's ignored `vendor/` (it is not a pnpm dependency
   because it peers on `react-native`), then fetches the pinned tree-sitter runtime and grammars
   for syntax highlighting with the fork's `vendor-grammars.mjs`; run it before `nitro-ui
@@ -54,16 +56,16 @@ Native modules in `Modules/`:
   Native helpers the renderer calls. Highlighting compiles the fork's default languages, the set
   `apps/mobile` uses. Both platforms typeset math with RaTeX. iOS uses the fork's math parser and Android
   gets formula ranges from the shared Markdown parser before laying out text and scrollable equations.
-- `T3ReviewDiff`: `apps/mobile`'s review diff surface (`modules/t3-review-diff/ios`), its
-  drawing code copied unchanged behind a HybridView. It scrolls itself, so screens give it
-  `flex: 1` rather than nesting it in a `List`; rows go through `setRowsJson`, not a prop. The
-  PR "Files changed" screens and a thread's Review screen use it with `apps/mobile`'s row building
-  (`src/features/review`), and its visible-range highlighting (`useNativeReviewDiffHighlighting`),
-  fed by `setOnVisibleRowRange`. Android is a stub.
-- `T3Highlights`: `apps/mobile`'s @pierre/highlights lexer as a C++ HybridObject. `lexer/` links
-  `apps/mobile/modules/t3-highlights`' C sources instead of copying them, and builds them with its
-  podspec's flags (`-O2` in every configuration, gnu99, the `WASM_RT_*` defines). iOS only; on
-  Android code renders as plain text.
+- `T3ReviewDiff`: `apps/mobile`'s review diff surface (`modules/t3-review-diff/ios` and Kotlin Canvas
+  views in `Modules/T3ReviewDiff/android`), its drawing code behind a HybridView. It scrolls itself,
+  so screens give it `flex: 1` rather than nesting it in a `List`; rows go through `setRowsJson`,
+  not a prop. The PR "Files changed" screens and a thread's Review screen use it with the shared
+  row building (`src/features/review`) and visible-range highlighting
+  (`useNativeReviewDiffHighlighting`), fed by `setOnVisibleRowRange`.
+- `T3Highlights`: `apps/mobile`'s @pierre/highlights lexer as a C++ HybridObject on iOS and Android
+  (`Modules/T3Highlights/android`). `lexer/` links `apps/mobile/modules/t3-highlights`' C sources
+  instead of copying them, and builds them with its podspec's flags (`-O2` in every configuration,
+  gnu99, the `WASM_RT_*` defines).
 - `T3Terminal`: `apps/mobile`'s libghostty-vt terminal (`modules/t3-terminal/ios` and `android`) as a HybridView.
   `Vendor` links that module's `ghostty-vt.xcframework` as a SwiftPM binary target, and `core/`
   holds the view, ported off Expo, in its own target without C++ interop. The xcframework has no
@@ -102,9 +104,9 @@ Release builds compile part of the JavaScript into the binary, so they are not s
 - Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
   `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
   `template`.
-- Clerk needs iOS 17. `patches/nitro-ui-cli@0.6.1.patch` raises the iOS 16 that the
+- Clerk needs iOS 17. `../../patches/nitro-ui-cli@0.6.1.patch` raises the iOS 16 that the
   CLI writes into its generated app package.
-- `patches/nitro-ui-renderer@0.6.1.patch` makes `List` re-measure a cell whose
+- `../../patches/nitro-ui-renderer@0.6.1.patch` makes `List` re-measure a cell whose
   content changed height (flow layout keeps a cell's first size otherwise) and caches text
   measurement and cell portal updates. Native views whose height changes outside a React commit
   (such as the markdown view after an image loads) call `View.invalidateLayout()` /
@@ -123,7 +125,8 @@ Release builds compile part of the JavaScript into the binary, so they are not s
     CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
   ```
 
-- Android: the modules have Kotlin implementations, but secure storage and Clerk are stubs.
+- Android: the modules have Kotlin implementations, including `AndroidKeyStore`-backed secure
+  storage (`Modules/T3Platform/android`) and Clerk support (`Modules/T3Clerk/android`).
 
 ## Running against a dev server on another machine
 
@@ -136,7 +139,7 @@ the only place JS errors show up, so it is the way to debug a device that does n
 - `src/platform/globals.ts` must stay the first import. It installs the Nitro runtime, `crypto`
   and `FormData`, and it captures `fetch`. The dev bundle is one unwrapped script, so
   `effect/http`'s top-level `fetch` export overwrites `globalThis.fetch` when it loads.
-- Alpha.17's layout sizes a `ScrollView`'s content (and each auto-height container in it) to the
+- Nitro UI `0.6.1`'s layout sizes a `ScrollView`'s content (and each auto-height container in it) to the
   screen's height, so long content overflows a screen-tall scroll range and rows past it can't be
   reached or tapped. Use `src/ui/ScrollPage.tsx`, which stacks a page's blocks in a `List`, whose
   cells are measured unbounded. Short pages can keep `ScrollView`.

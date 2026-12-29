@@ -5,7 +5,7 @@ import {
   buildFileTree,
   flattenFileTree,
   removedDirectoryBranches,
-} from "./fileTree.logic.ts";
+} from "@t3tools/shared/mobileFileTree";
 
 describe("fileTree.logic", () => {
   it("sorts directories before files using natural case-insensitive order", () => {

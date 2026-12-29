@@ -13,24 +13,20 @@ describe("diffPanelStore", () => {
     useDiffPanelStore.setState(useDiffPanelStore.getInitialState(), true);
   });
 
-  it("keeps a thread's Git repository until another checkout is chosen or the thread is removed", () => {
+  it("keeps a thread's Git repository from commit selection until cleared or removed", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
     const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };
     const repository = (threadRef: typeof ref) =>
       selectThreadGitRepositoryPath(useDiffPanelStore.getState(), threadRef);
     const store = useDiffPanelStore.getState();
-    store.selectGitRepository(ref, "/work/api");
-    expect(repository(ref)).toBe("/work/api");
-    expect(repository(other)).toBeNull();
-    store.selectGitRepository(ref, null);
-    expect(repository(ref)).toBeNull();
 
     store.selectCommit(ref, "abc123", "/work/web");
     expect(repository(ref)).toBe("/work/web");
+    expect(repository(other)).toBeNull();
     store.selectCommit(ref, "def456", null);
     expect(repository(ref)).toBeNull();
 
-    store.selectGitRepository(other, "/work/api");
+    store.selectCommit(other, "abc123", "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
   });

@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   extractReferences,
-  extractReferenceUris,
   formatFileUri,
   formatMessageUri,
   formatReferenceToken,
@@ -41,7 +40,6 @@ describe("Pipeline reference grammar", () => {
     const b = "@[Key](pipeline://bws/KEY)";
     const text = `before ${a}, ${b}, @[repeat](alma://crystal/cry_a) after`;
     expect(a).toBe("@[Ring new](pipeline://crystal/cry_a)");
-    expect(extractReferenceUris(text)).toEqual(["pipeline://crystal/cry_a", "pipeline://bws/KEY"]);
     expect(extractReferences(text).map((hit) => text.slice(hit.start, hit.end))).toEqual([
       a,
       b,

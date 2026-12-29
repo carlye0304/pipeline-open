@@ -32,7 +32,7 @@ export type FileContextMenuAction =
   | "open-with"
   | `editor:${EditorId}`;
 
-export interface FileContextMenuTarget {
+interface FileContextMenuTarget {
   readonly environmentId: EnvironmentId | null;
   /** Repo- or workspace-relative file path, as shown in diffs. */
   readonly filePath: string;
@@ -56,7 +56,7 @@ function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): stri
   return joinDiffFilePath(target.workspaceRoot, workspaceFilePath);
 }
 
-export interface FileContextMenuCapabilities {
+interface FileContextMenuCapabilities {
   readonly revealLabel: string | undefined;
   readonly canOpenDefault: boolean;
   readonly editorIds: ReadonlyArray<EditorId>;

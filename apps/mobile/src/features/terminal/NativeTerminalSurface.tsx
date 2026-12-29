@@ -28,9 +28,9 @@ import {
   buildGhosttyThemeConfig,
   getMobileTerminalTheme,
   type TerminalTheme,
-} from "./terminalTheme";
+} from "@t3tools/shared/mobileTerminalTheme";
 import { useTerminalSurfaceBuffer } from "./useTerminalSurfaceBuffer";
-import { createTerminalOutputWriter } from "./terminalOutputWriter";
+import { createTerminalOutputWriter } from "@t3tools/client-runtime/mobile-terminal-output-writer";
 
 interface TerminalInputEvent {
   readonly data: string;

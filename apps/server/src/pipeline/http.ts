@@ -5,17 +5,20 @@ import {
   AuthProvidersManageScope,
 } from "@t3tools/contracts/auth";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
-import { PipelineKnowledgeInvalid } from "@t3tools/contracts/pipelineKnowledge";
+import {
+  PipelineKnowledgeConflict,
+  PipelineKnowledgeInvalid,
+  PipelineKnowledgeMissing,
+} from "@t3tools/contracts/pipelineKnowledge";
 import { parseReferenceUri } from "@t3tools/shared/pipelineReferences";
 import * as Effect from "effect/Effect";
-import * as HttpEffect from "effect/http/HttpEffect";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 import {
   annotateEnvironmentRequest,
+  appendNoStoreHeader,
   failEnvironmentInternal,
   requireEnvironmentScope,
 } from "../auth/http.ts";
@@ -25,10 +28,6 @@ import * as Links from "./references/links.ts";
 import * as Registry from "./references/registry.ts";
 import * as Scratch from "./references/scratch.ts";
 
-const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
-  Effect.succeed(HttpServerResponse.setHeader(response, "cache-control", "no-store")),
-);
-
 const scope = Effect.fn("pipelineKnowledge.authorize")(function* (
   endpoint: string,
   permission: typeof AuthOrchestrationReadScope | typeof AuthOrchestrationOperateScope,
@@ -36,7 +35,7 @@ const scope = Effect.fn("pipelineKnowledge.authorize")(function* (
 ) {
   yield* annotateEnvironmentRequest(endpoint);
   const principal = yield* requireEnvironmentScope(permission);
-  yield* noStore;
+  yield* appendNoStoreHeader;
   return {
     canReadBws: principal.scopes.has(AuthProvidersManageScope),
     canReadFiles: principal.scopes.has(AuthFilesystemReadScope),
@@ -44,7 +43,23 @@ const scope = Effect.fn("pipelineKnowledge.authorize")(function* (
   };
 });
 
-const onSqlFailure = (error: SqlError.SqlError) => failEnvironmentInternal("internal_error", error);
+type ScopeAuth = Effect.Success<ReturnType<typeof scope>>;
+type KnowledgeFailure =
+  | PipelineKnowledgeInvalid
+  | PipelineKnowledgeMissing
+  | PipelineKnowledgeConflict
+  | SqlError.SqlError;
+
+const handle = <A>(
+  endpoint: string,
+  permission: typeof AuthOrchestrationReadScope | typeof AuthOrchestrationOperateScope,
+  run: (auth: ScopeAuth) => Effect.Effect<A, KnowledgeFailure>,
+  threadId?: string,
+) =>
+  scope(endpoint, permission, threadId).pipe(
+    Effect.flatMap(run),
+    Effect.catchTags({ SqlError: (error) => failEnvironmentInternal("internal_error", error) }),
+  );
 
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
@@ -57,120 +72,91 @@ export const layer = HttpApiBuilder.group(
     const sql = yield* SqlClient.SqlClient;
     return handlers
       .handle("search", ({ endpoint, query }) =>
-        scope(endpoint.identifier, AuthOrchestrationReadScope, query.threadId).pipe(
-          Effect.flatMap((auth) => registry.search(query, auth)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
+        handle(
+          endpoint.identifier,
+          AuthOrchestrationReadScope,
+          (auth) => registry.search(query, auth),
+          query.threadId,
         ),
       )
       .handle("resolve", ({ endpoint, query }) =>
-        scope(endpoint.identifier, AuthOrchestrationReadScope, query.threadId).pipe(
-          Effect.flatMap((auth) => registry.resolve(query.uri, query.full === "true", auth)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
+        handle(
+          endpoint.identifier,
+          AuthOrchestrationReadScope,
+          (auth) => registry.resolve(query.uri, query.full === "true", auth),
+          query.threadId,
         ),
       )
       .handle("graph", ({ endpoint, query }) =>
-        scope(endpoint.identifier, AuthOrchestrationReadScope, query.threadId).pipe(
-          Effect.flatMap((auth) => registry.graph(query.uri, query.depth === "2" ? 2 : 1, auth)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
+        handle(
+          endpoint.identifier,
+          AuthOrchestrationReadScope,
+          (auth) => registry.graph(query.uri, query.depth === "2" ? 2 : 1, auth),
+          query.threadId,
         ),
       )
       .handle("backlinks", ({ endpoint, query }) =>
-        scope(endpoint.identifier, AuthOrchestrationReadScope).pipe(
-          Effect.andThen(registry.backlinks(query.uri)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
+        handle(endpoint.identifier, AuthOrchestrationReadScope, () =>
+          registry.backlinks(query.uri),
         ),
       )
-      .handle(
-        "outlinks",
-        Effect.fnUntraced(function* ({ endpoint, query }) {
-          yield* scope(endpoint.identifier, AuthOrchestrationReadScope);
+      .handle("outlinks", ({ endpoint, query }) =>
+        handle(endpoint.identifier, AuthOrchestrationReadScope, () => {
           const ref = parseReferenceUri(query.uri);
-          if (!ref) return yield* new PipelineKnowledgeInvalid({ code: "invalid_uri" });
-          return yield* links.outlinks(ref.uri).pipe(Effect.catchTags({ SqlError: onSqlFailure }));
+          return ref
+            ? links.outlinks(ref.uri)
+            : Effect.fail(new PipelineKnowledgeInvalid({ code: "invalid_uri" }));
         }),
       )
       .handle("addLink", ({ endpoint, payload }) =>
-        scope(endpoint.identifier, AuthOrchestrationOperateScope).pipe(
-          Effect.andThen(links.addManual(payload)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
-        ),
+        handle(endpoint.identifier, AuthOrchestrationOperateScope, () => links.addManual(payload)),
       )
       .handle("removeLink", ({ endpoint, query }) =>
-        scope(endpoint.identifier, AuthOrchestrationOperateScope).pipe(
-          Effect.andThen(links.removeManual(query)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
-        ),
+        handle(endpoint.identifier, AuthOrchestrationOperateScope, () => links.removeManual(query)),
       )
       .handle("editSnippet", ({ endpoint, payload }) =>
-        scope(endpoint.identifier, AuthOrchestrationOperateScope).pipe(
-          Effect.andThen(scratch.editSnippet(payload)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
+        handle(endpoint.identifier, AuthOrchestrationOperateScope, () =>
+          scratch.editSnippet(payload),
         ),
       )
       .handle("overview", ({ endpoint }) =>
-        scope(endpoint.identifier, AuthOrchestrationReadScope).pipe(
-          Effect.andThen(crystals.overview()),
-          Effect.catchTags({ SqlError: onSqlFailure }),
-        ),
+        handle(endpoint.identifier, AuthOrchestrationReadScope, () => crystals.overview()),
       )
       .handle("config", ({ endpoint }) =>
-        scope(endpoint.identifier, AuthOrchestrationReadScope).pipe(
-          Effect.andThen(crystals.config()),
-          Effect.catchTags({ SqlError: onSqlFailure }),
-        ),
+        handle(endpoint.identifier, AuthOrchestrationReadScope, () => crystals.config()),
       )
       .handle("setConfig", ({ endpoint, payload }) =>
-        scope(endpoint.identifier, AuthOrchestrationOperateScope).pipe(
-          Effect.andThen(crystals.setConfig(payload)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
+        handle(endpoint.identifier, AuthOrchestrationOperateScope, () =>
+          crystals.setConfig(payload),
         ),
       )
       .handle("crystal", ({ endpoint, params }) =>
-        scope(endpoint.identifier, AuthOrchestrationReadScope).pipe(
-          Effect.andThen(crystals.detail(params.id)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
-        ),
+        handle(endpoint.identifier, AuthOrchestrationReadScope, () => crystals.detail(params.id)),
       )
       .handle("crystalAction", ({ endpoint, payload }) =>
-        scope(endpoint.identifier, AuthOrchestrationOperateScope).pipe(
-          Effect.andThen(crystals.act(payload)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
-        ),
+        handle(endpoint.identifier, AuthOrchestrationOperateScope, () => crystals.act(payload)),
       )
       .handle("confirm", ({ endpoint, params, payload }) =>
-        scope(endpoint.identifier, AuthOrchestrationOperateScope).pipe(
-          Effect.andThen(
-            confirmFormal(params.id, payload).pipe(
-              Effect.provideService(SqlClient.SqlClient, sql),
-              Effect.provideService(Links.ReferenceLinks, links),
-            ),
+        handle(endpoint.identifier, AuthOrchestrationOperateScope, () =>
+          confirmFormal(params.id, payload).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.provideService(Links.ReferenceLinks, links),
           ),
-          Effect.catchTags({ SqlError: onSqlFailure }),
         ),
       )
       .handle("scratch", ({ endpoint, query }) =>
-        scope(endpoint.identifier, AuthOrchestrationReadScope).pipe(
-          Effect.andThen(scratch.list(query.threadId)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
-        ),
+        handle(endpoint.identifier, AuthOrchestrationReadScope, () => scratch.list(query.threadId)),
       )
       .handle("capture", ({ endpoint, payload }) =>
-        scope(endpoint.identifier, AuthOrchestrationOperateScope).pipe(
-          Effect.andThen(scratch.capture(payload)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
-        ),
+        handle(endpoint.identifier, AuthOrchestrationOperateScope, () => scratch.capture(payload)),
       )
       .handle("promote", ({ endpoint, params, payload }) =>
-        scope(endpoint.identifier, AuthOrchestrationOperateScope).pipe(
-          Effect.andThen(scratch.promote(params.id, payload)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
+        handle(endpoint.identifier, AuthOrchestrationOperateScope, () =>
+          scratch.promote(params.id, payload),
         ),
       )
       .handle("removeScratch", ({ endpoint, params }) =>
-        scope(endpoint.identifier, AuthOrchestrationOperateScope).pipe(
-          Effect.andThen(scratch.remove(params.id)),
-          Effect.catchTags({ SqlError: onSqlFailure }),
-        ),
+        handle(endpoint.identifier, AuthOrchestrationOperateScope, () => scratch.remove(params.id)),
       );
   }),
 );

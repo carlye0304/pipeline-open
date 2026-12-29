@@ -126,7 +126,7 @@ export type RenderablePatch =
       reason: string;
     };
 
-export interface DiffLineStat {
+interface DiffLineStat {
   additions: number;
   deletions: number;
 }

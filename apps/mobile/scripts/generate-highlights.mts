@@ -18,7 +18,10 @@ const THEMES = { light: "pierre-light", dark: "pierre-dark" } as const;
 
 const mobileRoot = NodePath.resolve(import.meta.dirname, "..");
 const moduleRoot = NodePath.join(mobileRoot, "modules/t3-highlights");
-const generatedDataPath = NodePath.join(mobileRoot, "src/lib/highlights.generated.ts");
+const generatedDataPath = NodePath.resolve(
+  mobileRoot,
+  "../../packages/shared/src/mobileHighlights.generated.ts",
+);
 
 interface ThemeStyle {
   readonly color?: string;

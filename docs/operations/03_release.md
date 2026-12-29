@@ -1,6 +1,7 @@
 # Release Runbook
 
-Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds). Changing the label strands macOS installs older than `keepMacAppName` in `DesktopUpdates.ts`: they are renamed and do not relaunch, so wait until few remain.
+- **Pipeline fork releases:** `.github/workflows/pipeline-release.yml` builds and publishes desktop installers (`Pipeline-<version>-arm64.dmg/.zip`, `Pipeline-<version>-x86_64.AppImage/.deb`), standalone CLI archives (`pipeline-<version>-*.tar.gz`), the Feishu relay archive (`pipeline-feishu-relay-<version>.tar.gz`), and `SHA256SUMS.txt` on `v*.*.*` tags for `carlye0304/pipeline-open`.
+- **Upstream T3 Code releases:** Unified release workflow `.github/workflows/release.yml` (gated to the upstream repository). Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds). Changing the label strands macOS installs older than `keepMacAppName` in `DesktopUpdates.ts`: they are renamed and do not relaunch, so wait until few remain.
 
 ## Channels and triggers
 

@@ -8,28 +8,24 @@ import {
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { PipelineFeishuInvalid } from "@t3tools/contracts/pipelineFeishu";
 import * as Effect from "effect/Effect";
-import * as HttpEffect from "effect/http/HttpEffect";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import {
   annotateEnvironmentRequest,
+  appendNoStoreHeader,
   failEnvironmentInternal,
   requireEnvironmentScope,
 } from "../../auth/http.ts";
 import * as Bridge from "./bridge.ts";
 import * as Threads from "./threads.ts";
 
-const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
-  Effect.succeed(HttpServerResponse.setHeader(response, "cache-control", "no-store")),
-);
 const authorize = Effect.fn("pipelineFeishu.authorize")(function* (
   id: string,
   ...scopes: readonly AuthEnvironmentScope[]
 ) {
   yield* annotateEnvironmentRequest(id);
   for (const scope of scopes) yield* requireEnvironmentScope(scope);
-  yield* noStore;
+  yield* appendNoStoreHeader;
 });
 const internal = (cause: unknown) => failEnvironmentInternal("internal_error", cause);
 
@@ -83,11 +79,6 @@ export const layer = HttpApiBuilder.group(
             ProjectStoreV2Error: internal,
             SqlError: internal,
             SchemaError: internal,
-            PipelineKnowledgeInvalid: internal,
-            ThreadLaunchError: internal,
-            ServerSettingsError: internal,
-            ThreadManagementProviderInstanceDisabledError: () =>
-              new PipelineFeishuInvalid({ code: "model" }),
           }),
         ),
       )

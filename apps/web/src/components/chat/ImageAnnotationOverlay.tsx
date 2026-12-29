@@ -4,7 +4,7 @@ import {
   startStroke,
   strokeBounds,
   type StrokeGeometry,
-} from "~/lib/annotationStroke";
+} from "@t3tools/shared/annotationStroke";
 import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@t3tools/contracts/ipc";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { useGT } from "gt-react";

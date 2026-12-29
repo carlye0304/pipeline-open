@@ -31,7 +31,7 @@ export const people: Record<string, { name: string; role: string }> = {
   daniel_mac8: { name: "Dan McAteer", role: "Columnist, Latent Space" },
 };
 
-export const tweets = [
+const tweets = [
   {
     handle: "bigboxSWE",
     content:

@@ -384,16 +384,12 @@ export default function PdfViewer(props: {
         // Ahead of the chat, which takes the find shortcut while focus is in a dialog.
         capture: true,
         context: () => ({ previewFocus: true, previewOpen: true, rightPanelOpen: true }),
-        // A dialog opens with focus on its header, so focus anywhere in the dialog or panel counts,
-        // except in the file tree, which has its own search.
+        // A dialog opens with focus on its header, so focus anywhere in the dialog or panel counts.
         when: () => {
           const focused = view.document.activeElement;
           const host =
             root.current?.closest('[role="dialog"], [data-preview-panel-mode]') ?? root.current;
-          return (
-            host?.contains(focused) === true &&
-            focused?.closest("[data-file-browser-panel]") == null
-          );
+          return host?.contains(focused) === true;
         },
       },
     );

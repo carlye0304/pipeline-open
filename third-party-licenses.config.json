@@ -363,19 +363,6 @@
       }
     },
     {
-      "name": "kubernetes-types",
-      "generatedNotice": {
-        "licenseId": "Apache-2.0"
-      }
-    },
-    {
-      "name": "@msgpackr-extract/msgpackr-extract-linux-x64",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) 2020 Kris Zyp"]
-      }
-    },
-    {
       "name": "isarray",
       "generatedNotice": {
         "licenseId": "MIT",
@@ -556,13 +543,6 @@
       "generatedNotice": {
         "licenseId": "MIT",
         "copyrights": ["Copyright (c) Meta Platforms, Inc. and affiliates."]
-      }
-    },
-    {
-      "name": "react-remove-scroll-bar",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) Anton Korzunov <thekashey@gmail.com>"]
       }
     },
     {
@@ -764,24 +744,6 @@
       "generatedNotice": {
         "licenseId": "MIT",
         "copyrights": ["Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)"]
-      }
-    },
-    {
-      "license": "MIT",
-      "name": "fastdom",
-      "sourceUrl": "https://github.com/wilsonpage/fastdom",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) 2016 Wilson Page"]
-      }
-    },
-    {
-      "license": "MIT",
-      "name": "strictdom",
-      "sourceUrl": "https://github.com/wilsonpage/strictdom",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) 2013 Wilson Page"]
       }
     },
     {

@@ -7,7 +7,7 @@ import {
   resolveWorktreeSetupAnchorIndex,
   resolveWorktreeSetupSnapshot,
   worktreeSetupCardMode,
-} from "./worktreeSetupState.ts";
+} from "@t3tools/client-runtime/mobile-worktree-setup-state";
 
 const hold = (value: WorktreeSetupSnapshot) => ({ snapshot: value, released: false });
 

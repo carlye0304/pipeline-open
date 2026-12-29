@@ -40,26 +40,39 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
     };
   }, []);
 
-  const keep = async (item: ScratchItem, target: "snippet" | "seed") => {
+  const runAction = async <T,>(
+    task: () => Promise<
+      { readonly _tag: "Success"; readonly value: T } | { readonly _tag: string }
+    >,
+    onSuccess: (value: T) => void,
+  ) => {
     setPending(true);
     setFailed(false);
     try {
-      const result = await promote({
-        environmentId: props.environmentId,
-        input: {
-          id: item.id,
-          payload: { target, ...(props.threadId ? { threadId: props.threadId } : {}) },
-        },
-      }).finally(() => setPending(false));
-      if (result._tag === "Success") {
-        tray.refresh();
-        const ref = parseReferenceUri(result.value.uri);
-        if (ref?.kind === "crystal") props.onSeed(ref.id);
-      } else setFailed(true);
+      const result = await task().finally(() => setPending(false));
+      if (result._tag === "Success" && "value" in result) onSuccess(result.value);
+      else setFailed(true);
     } catch {
       setFailed(true);
     }
   };
+
+  const keep = (item: ScratchItem, target: "snippet" | "seed") =>
+    runAction(
+      () =>
+        promote({
+          environmentId: props.environmentId,
+          input: {
+            id: item.id,
+            payload: { target, ...(props.threadId ? { threadId: props.threadId } : {}) },
+          },
+        }),
+      (value) => {
+        tray.refresh();
+        const ref = parseReferenceUri(value.uri);
+        if (ref?.kind === "crystal") props.onSeed(ref.id);
+      },
+    );
 
   const active = (tray.data ?? []).filter(
     (item) => item.promotedUri || item.isCited || Date.parse(item.expiresAt) > now,
@@ -69,27 +82,24 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
       {props.canWrite ? (
         <form
           className="space-y-2"
-          onSubmit={async (event) => {
+          onSubmit={(event) => {
             event.preventDefault();
             if (pending || !text.trim()) return;
-            setPending(true);
-            setFailed(false);
-            try {
-              const result = await capture({
-                environmentId: props.environmentId,
-                input: {
-                  content: text,
-                  ...(props.threadId ? { threadId: props.threadId } : {}),
-                },
-              }).finally(() => setPending(false));
-              if (result._tag === "Success") {
+            void runAction(
+              () =>
+                capture({
+                  environmentId: props.environmentId,
+                  input: {
+                    content: text,
+                    ...(props.threadId ? { threadId: props.threadId } : {}),
+                  },
+                }),
+              () => {
                 setNow(Date.now());
                 setText("");
                 tray.refresh();
-              } else setFailed(true);
-            } catch {
-              setFailed(true);
-            }
+              },
+            );
           }}
         >
           <Textarea
@@ -152,20 +162,16 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
                   variant="ghost"
                   disabled={pending}
                   aria-label={gt`Remove ${{ label: item.label }}`}
-                  onClick={async () => {
-                    setPending(true);
-                    setFailed(false);
-                    try {
-                      const result = await remove({
-                        environmentId: props.environmentId,
-                        input: item.id,
-                      }).finally(() => setPending(false));
-                      if (result._tag === "Success") tray.refresh();
-                      else setFailed(true);
-                    } catch {
-                      setFailed(true);
-                    }
-                  }}
+                  onClick={() =>
+                    void runAction(
+                      () =>
+                        remove({
+                          environmentId: props.environmentId,
+                          input: item.id,
+                        }),
+                      () => tray.refresh(),
+                    )
+                  }
                 >
                   <X aria-hidden className="size-3.5" />
                 </Button>

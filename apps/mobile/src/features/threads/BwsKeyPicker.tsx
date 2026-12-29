@@ -93,7 +93,7 @@ export function BwsKeyPicker(props: {
           <Pressable
             key={item.reference}
             accessibilityRole="button"
-            accessibilityState={{ selected: item.reference === props.reference, disabled }}
+            accessibilityState={{ selected: false, disabled }}
             disabled={disabled}
             className="min-h-11 justify-center rounded-md border border-border px-3 py-2"
             onPress={() => {
@@ -116,9 +116,7 @@ export function BwsKeyPicker(props: {
                 : gt`No matching Bitwarden keys.`))}
         </Text>
       )}
-      {key !== undefined &&
-      props.reference !== `bws://${key}` &&
-      showBwsVerification(guidance, loading, data?.keys.length) ? (
+      {key !== undefined && showBwsVerification(guidance, loading, data?.keys.length) ? (
         <View className="gap-2 rounded-md border border-border p-3">
           <Text className="text-sm text-foreground-muted" accessibilityLiveRegion="polite">
             {guidance || gt`Create ${{ key }} in Bitwarden Secrets Manager, then verify it here.`}

@@ -93,7 +93,7 @@ import {
   type CommandPaletteResult,
   filterCommandPaletteItems,
   nextPaletteIndex,
-} from "./commandPaletteItems.ts";
+} from "@t3tools/client-runtime/mobile-command-palette";
 import { type HardwareKeyboardCommand, threadJumpIndex } from "./hardwareKeyboardCommands.ts";
 
 export const PALETTE_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [

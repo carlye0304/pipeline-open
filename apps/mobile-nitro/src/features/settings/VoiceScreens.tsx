@@ -90,7 +90,7 @@ import {
   type MicrophoneKind,
   microphoneEntryKey,
   rememberMicrophones,
-} from "../voice/microphonePriority.ts";
+} from "@t3tools/shared/microphonePriority";
 import { deviceMicrophoneOrder, useLocalSpeechAvailable } from "../voice/voiceSession.ts";
 import {
   ActionRow,

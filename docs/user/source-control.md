@@ -56,13 +56,12 @@ Select **Cancel** during **Push** or **Commit & push** to stop the action. This 
 - **Clone**: Use **Add Project** to pick a host (enable non-GitHub hosts in **Settings → Source control & issues**) or paste a Git URL or web page URL. Cloning runs in the background so you can draft your first prompt immediately; falls back to HTTPS if SSH auth fails, and to SSH if GitHub HTTPS auth fails. Enable **Clone into host folders** (**Settings → Threads**, or **Source control** on mobile) for `ghq`-style `<host>/<owner>/<repo>` paths.
 - **Publish**: For a local repo without a remote, choose **Publish Repository** in [Git actions](#show-git-actions) to create the remote, add `origin`, and push commits.
 
-## Review turn changes
+## Review changes
 
-A turn's diff shows only that turn's own edits, commits, and conflict fixes—excluding unrelated files brought in by a pull, merge, or rebase. Use the branch comparison to view everything changed against your base branch.
+Open the **Code** workbench (web/desktop) to inspect modified and untracked files in the active checkout, peek at base versions inline, and jump between repositories. On mobile, a turn's diff shows only that turn's own edits, commits, and conflict fixes—excluding unrelated files brought in by a pull, merge, or rebase—alongside branch comparison and uncommitted views.
 
-- **Commits view** (web/desktop): Switch the Diff pane source picker to **Commits** to inspect the latest 100 local commits one by one.
-- **Commit links**: Links to local commits open in the Diff pane (follows **Settings → Diffs → Open pull requests in Pipeline**; `Cmd/Ctrl+Click` opens in browser).
-- **Multi-repo projects**: Use the repository picker in the Diff pane and expand per-repo rows in thread details. See [Projects with several repositories](./multi-repo-projects.md).
+- **Commit links**: Links to local commits open in Pipeline (follows **Settings → Diffs & pull requests → Open pull requests in Pipeline**; `Cmd/Ctrl+Click` opens in browser).
+- **Multi-repo projects**: Use the repository switcher in the **Code** workbench file tree and expand per-repo rows in thread details. See [Projects with several repositories](./multi-repo-projects.md).
 
 ## Create, review, and merge pull requests
 

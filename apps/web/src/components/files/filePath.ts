@@ -8,7 +8,7 @@ export interface FileBreadcrumb {
   kind: "project" | "directory" | "file";
 }
 
-export interface FileBreadcrumbChild extends ProjectEntry {
+interface FileBreadcrumbChild extends ProjectEntry {
   label: string;
 }
 

@@ -23,7 +23,7 @@ import { MaskedView, renderRoot, Text, TextInput, View, ViewController } from "n
 
 import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { currentFormattingLocale, m as mNow, useMessages } from "../../i18n/messages.ts";
-import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
+import { resolveHighlightLanguage } from "@t3tools/client-runtime/highlight-language";
 import { tokenizeCode, type HighlightedToken } from "../../lib/highlights.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";

@@ -300,8 +300,8 @@ jobs:
             "### 5. 30-Minute Scratch Tray & @ Autocomplete / 30 分钟临时引用托盘与补全" \
             "![Scratch Tray]($tour/05-scratch-30m-tray.png)" \
             "" \
-            "### 6. PR & Local Branch Reading-Chain Review / 阅读链路分支与 PR 评审" \
-            "![Reading Path Review]($tour/06-reading-path-review.png)" \
+            "### 6. Code Workbench / 代码评审工作台" \
+            "![Code Workbench]($tour/06-diff-workbench.png)" \
             "" \
             "### 7. Feishu Cloud Sentinel & Local Read-Only Sandbox / 飞书薄哨兵与本地只读沙箱桥" \
             "![Feishu Relay Intake]($tour/07-feishu-relay-intake.png)" \

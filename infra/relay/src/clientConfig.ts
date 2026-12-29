@@ -39,7 +39,7 @@ const relayClientConfigEnv = (config: RelayClientConfig & { readonly url: string
     T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: config.clientTracingToken,
   }) as const;
 
-export class EnvValueNotSingleLineError extends Schema.TaggedError<EnvValueNotSingleLineError>()(
+class EnvValueNotSingleLineError extends Schema.TaggedError<EnvValueNotSingleLineError>()(
   "EnvValueNotSingleLineError",
   { key: Schema.String },
 ) {

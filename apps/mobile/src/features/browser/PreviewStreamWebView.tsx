@@ -36,13 +36,13 @@ import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { removeDocumentPickerCacheFiles } from "../../lib/composerImages";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { usePreviewStreamAccess } from "../../state/preview";
-import { previewPromptText } from "./previewPromptText";
+import { previewPromptText } from "@t3tools/client-runtime/preview/prompt-text";
 
 import {
   previewStreamDocument,
   previewStreamMessage,
   type PreviewStreamConfiguration,
-} from "./preview-stream-document";
+} from "@t3tools/client-runtime/preview/stream-document";
 
 export interface PreviewStreamRef {
   readonly command: (input: PreviewStreamInput) => void;

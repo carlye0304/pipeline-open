@@ -193,15 +193,10 @@ export interface RightPanelTabsProps {
   children: ReactNode;
 }
 
-export interface PullRequestTabStatus {
-  projectId: string;
-  repository: string;
-  number: number;
+export interface PullRequestTabStatusSeed {
   state: PullRequestState;
   isDraft: boolean;
 }
-
-export type PullRequestTabStatusSeed = Pick<PullRequestTabStatus, "state" | "isDraft">;
 
 function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | undefined): boolean {
   return pointerType !== "touch";
