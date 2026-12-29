@@ -235,6 +235,7 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
       detail: `The server sent an unexpected ${tool} result. Update the pipeline CLI to match the server.`,
     });
   return {
+    origin,
     call: Effect.fn("cli.thread.callTool")(function* <S extends Schema.Decoder<unknown>>(
       tool: string,
       args: Readonly<Record<string, unknown>>,

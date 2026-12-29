@@ -1203,7 +1203,8 @@ const withToolAnalytics =
           handle:
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
-              const failure: { code?: string } = {};
+              const existing = yield* ToolFailures.ToolCallFailure;
+              const failure: { code?: string } = existing ?? {};
               return yield* options.handle(payload).pipe(
                 Effect.provideService(ToolFailures.ToolCallFailure, failure),
                 Effect.onExit((exit) => {

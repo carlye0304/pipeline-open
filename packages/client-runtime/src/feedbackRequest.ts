@@ -14,12 +14,20 @@ export type FeedbackRequestDisplay =
   | { readonly kind: "pending-elsewhere"; readonly label: string }
   | { readonly kind: "answered"; readonly outcome: "sent" | "not-sent"; readonly label: string };
 
+export function feedbackRequestIsLocal(
+  item: Pick<FeedbackRequestItem, "feedbackStatus" | "delivery">,
+  serverLocalOnly = false,
+): boolean {
+  return item.feedbackStatus === "pending" ? serverLocalOnly : item.delivery === "local";
+}
+
 export function feedbackRequestDisplay(
-  item: Pick<FeedbackRequestItem, "feedbackStatus">,
+  item: Pick<FeedbackRequestItem, "feedbackStatus" | "delivery">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
-  localOnly = false,
+  serverLocalOnly = false,
 ): FeedbackRequestDisplay {
+  const localOnly = feedbackRequestIsLocal(item, serverLocalOnly);
   switch (item.feedbackStatus) {
     case "pending":
       return visibility === "local"

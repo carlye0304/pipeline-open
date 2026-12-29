@@ -50,6 +50,9 @@ export const AgentFeedbackRequestStatus = Schema.Literals([
 ]);
 export type AgentFeedbackRequestStatus = typeof AgentFeedbackRequestStatus.Type;
 
+export const AgentFeedbackDelivery = Schema.Literals(["local", "remote"]);
+export type AgentFeedbackDelivery = typeof AgentFeedbackDelivery.Type;
+
 export const AgentFeedbackAnswerInput = Schema.Struct({
   threadId: ThreadId,
   turnItemId: TurnItemId,

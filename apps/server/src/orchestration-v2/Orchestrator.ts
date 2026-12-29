@@ -13877,6 +13877,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const nodeId = existing?.nodeId ?? command.nodeId;
       const now = yield* DateTime.now;
       const pending = command.feedbackStatus === "pending";
+      const delivery = command.delivery ?? existing?.delivery;
       yield* emit(
         events,
         command,
@@ -13905,17 +13906,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : command.feedbackStatus === "sent"
               ? "completed"
               : "cancelled",
-          title: "Feedback for the Pipeline team",
+          title: delivery === "local" ? "Local feedback report" : "Feedback for the Pipeline team",
           startedAt: existing?.startedAt ?? now,
           completedAt: pending ? null : now,
           updatedAt: now,
           type: "feedback_request",
           preview: command.preview,
-          // An answered card keeps only what was sent, so its answer drops the unsent text.
+          // An answered card keeps only what was recorded, so its answer drops unsent text.
           ...(command.conversationTrace === undefined
             ? {}
             : { conversationTrace: command.conversationTrace }),
           feedbackStatus: command.feedbackStatus,
+          ...(delivery === undefined ? {} : { delivery }),
         },
       });
     },

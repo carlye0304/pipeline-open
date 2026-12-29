@@ -1,5 +1,7 @@
+import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Console from "effect/Console";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -9,6 +11,9 @@ import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../config.ts";
 import { readFeedbackReports } from "../feedback/FeedbackList.ts";
@@ -32,9 +37,50 @@ import {
   jsonFlag,
   printJson,
   reportThreadErrors,
+  ThreadServerUnreachableError,
   ThreadToolFailedError,
   withThreadTools,
 } from "./thread.ts";
+
+const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
+const ENVIRONMENT_PROBE_TIMEOUT = Duration.seconds(5);
+
+/** Refuses CLI submission against an older server that may still upload feedback metadata remotely. */
+const requireLocalFeedbackServer = Effect.fn("cli.feedback.requireLocalFeedbackServer")(function* (
+  origin: string,
+) {
+  const httpClient = yield* HttpClient.HttpClient;
+  const response = yield* httpClient
+    .execute(HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, origin).toString()))
+    .pipe(
+      Effect.timeout(ENVIRONMENT_PROBE_TIMEOUT),
+      Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })),
+    );
+  const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
+    Effect.tapError((cause) =>
+      Effect.logDebug("Could not decode environment descriptor before feedback submission", {
+        origin,
+        cause,
+      }),
+    ),
+    Effect.mapError(
+      () =>
+        new ThreadToolFailedError({
+          tool: "t3_feedback",
+          detail:
+            "Could not verify that the running Pipeline server saves feedback locally only. Restart or update the server before running `pipeline feedback`.",
+        }),
+    ),
+  );
+  if (descriptor.capabilities.localAgentFeedback !== true) {
+    return yield* new ThreadToolFailedError({
+      tool: "t3_feedback",
+      detail:
+        "The running Pipeline server is an older version that may upload feedback metadata remotely instead of saving locally only. Restart or update the server before running `pipeline feedback`.",
+    });
+  }
+});
 
 /** The server hides the feedback tools from every session while the setting is off. */
 const feedbackOff = ({ tool }: { readonly tool: string }) =>
@@ -160,6 +206,7 @@ export const feedbackCommand = Command.make("feedback", {
     withThreadTools(
       { baseDir, json: true, clientLabel: FEEDBACK_CLI_CLIENT_LABEL },
       Effect.fn("cli.feedback.submit")(function* (tools) {
+        yield* requireLocalFeedbackServer(tools.origin);
         const report = yield* tools.call(
           "t3_feedback",
           { kind, subject, expected, actual, workaround },

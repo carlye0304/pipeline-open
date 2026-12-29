@@ -6,6 +6,7 @@ import {
   feedbackPreviewFields,
   feedbackRequestDisplay,
   feedbackRequestFailureMessage,
+  feedbackRequestIsLocal,
   type FeedbackRequestItem,
   feedbackTraceLines,
   feedbackTraceSummary,
@@ -39,9 +40,10 @@ export function FeedbackRequestCard(props: {
   const m = useMessages();
   const { item } = props;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const localOnly = serverConfig?.environment.capabilities.localAgentFeedback === true;
+  const serverLocalOnly = serverConfig?.environment.capabilities.localAgentFeedback === true;
+  const localOnly = feedbackRequestIsLocal(item, serverLocalOnly);
   const title = localOnly ? LOCAL_TITLE : REMOTE_TITLE;
-  const display = feedbackRequestDisplay(item, props.visibility, m, localOnly);
+  const display = feedbackRequestDisplay(item, props.visibility, m, serverLocalOnly);
   if (display.kind !== "pending") {
     const Icon =
       display.kind === "pending-elsewhere"

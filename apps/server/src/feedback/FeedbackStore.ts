@@ -2,6 +2,7 @@
 // what it recorded, so it stays answerable after its turn ends and after a restart.
 import {
   type AgentFeedbackAnswerInput,
+  type AgentFeedbackDelivery,
   type AgentFeedbackPreview,
   type AgentFeedbackRequestStatus,
   type AgentFeedbackTrace,
@@ -112,6 +113,7 @@ const make = Effect.gen(function* () {
     card: Omit<FeedbackCard, "conversationTrace">,
     feedbackStatus: AgentFeedbackRequestStatus,
     conversationTrace?: AgentFeedbackTrace,
+    delivery: AgentFeedbackDelivery = "local",
   ) =>
     threads
       .dispatch({
@@ -124,6 +126,7 @@ const make = Effect.gen(function* () {
         preview: card.preview,
         ...(conversationTrace === undefined ? {} : { conversationTrace }),
         feedbackStatus,
+        delivery,
       })
       .pipe(Effect.mapError(storageError));
 
@@ -266,9 +269,12 @@ const make = Effect.gen(function* () {
       runId: item.runId,
       nodeId: item.nodeId,
     };
-    // Settles the card with the trace it sent. Without one, it keeps only the outline.
-    const settle = (status: AgentFeedbackRequestStatus, trace = item.preview.trace) =>
-      record({ ...card, preview: { ...item.preview, trace } }, status);
+    // Settles the card with the trace it saved. Without one, it keeps only the outline.
+    const settle = (
+      status: AgentFeedbackRequestStatus,
+      trace = item.preview.trace,
+      delivery: AgentFeedbackDelivery = "local",
+    ) => record({ ...card, preview: { ...item.preview, trace } }, status, undefined, delivery);
 
     // One answer at a time, from the claim through settling the card, so no other answer can
     // settle it differently in between.
@@ -283,7 +289,11 @@ const make = Effect.gen(function* () {
           const [stored] = yield* sql<{ readonly sent: number; readonly trace: string | null }>`
             SELECT sent, trace FROM agent_feedback WHERE id = ${card.reportId}`;
           if (stored !== undefined) {
-            return yield* settle("sent", yield* decodeTrace(stored.trace));
+            return yield* settle(
+              "sent",
+              yield* decodeTrace(stored.trace),
+              stored.sent === 1 ? "remote" : "local",
+            );
           }
           if (input.answer === "decline") return yield* settle("declined");
 
