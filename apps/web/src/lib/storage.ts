@@ -143,6 +143,7 @@ export function createTabMergedStorage(options?: {
 }): PersistStorage<RecordFields> & {
   /** Also drops an entry that only another tab saved, with the next write. */
   forget: (key: string) => void;
+  claim: (key: string, field: string) => void;
 } {
   const memory = createMemoryStorage();
   const storage = () => (typeof window === "undefined" ? memory : window.localStorage);
@@ -154,6 +155,7 @@ export function createTabMergedStorage(options?: {
   /** Stored text without entries from other tabs. While it is still stored there is nothing to merge. */
   let ownText: string | null = null;
   const forgotten = new Set<string>();
+  const claimed = new Map<string, Set<string>>();
 
   const readStored = (text: unknown) => {
     if (text === lastWrite?.text) return lastWrite?.value;
@@ -181,13 +183,24 @@ export function createTabMergedStorage(options?: {
         // A failed read or write leaves the baseline alone, so the next change saves this one too.
         const storedText = storage().getItem(name);
         const own = storedText === ownText;
-        if (!own && forgotten.size === 0 && baseline && Equal.equals(baseline, value)) return;
+        if (
+          !own &&
+          forgotten.size === 0 &&
+          claimed.size === 0 &&
+          baseline &&
+          Equal.equals(baseline, value)
+        )
+          return;
         const stored = own ? null : readStored(storedText);
         const merges = stored?.version === value.version;
         const state: RecordFields = { ...value.state };
         if (stored && merges) {
           for (const [field, local] of Object.entries(value.state)) {
             state[field] = mergeTabRecord(stored.state[field], local, baseline?.state[field] ?? {});
+            for (const key of claimed.get(field) ?? []) {
+              if (key in local) state[field][key] = local[key];
+              else delete state[field][key];
+            }
             for (const key of forgotten) {
               if (!(key in local)) delete state[field][key];
             }
@@ -216,6 +229,7 @@ export function createTabMergedStorage(options?: {
         ownText = merges ? null : text;
         baseline = value;
         forgotten.clear();
+        claimed.clear();
       } catch {}
     },
     removeItem: (name) => {
@@ -226,5 +240,10 @@ export function createTabMergedStorage(options?: {
       } catch {}
     },
     forget: (key) => void forgotten.add(key),
+    claim: (key, field) => {
+      const keys = claimed.get(field);
+      if (keys) keys.add(key);
+      else claimed.set(field, new Set([key]));
+    },
   };
 }
