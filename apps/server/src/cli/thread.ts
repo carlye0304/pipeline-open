@@ -235,7 +235,6 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
       detail: `The server sent an unexpected ${tool} result. Update the pipeline CLI to match the server.`,
     });
   return {
-    origin,
     call: Effect.fn("cli.thread.callTool")(function* <S extends Schema.Decoder<unknown>>(
       tool: string,
       args: Readonly<Record<string, unknown>>,
@@ -284,7 +283,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly json: boolean;
     readonly clientLabel?: string;
   },
-  run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
+  run: (tools: ThreadTools, origin: string) => Effect.Effect<A, E, R>,
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
@@ -318,7 +317,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       authorization: `Bearer ${issued.token}`,
       clientName: "t3-thread-cli",
     }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
+    return yield* run(makeThreadTools(session, origin), origin);
   }).pipe(
     Effect.scoped,
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),

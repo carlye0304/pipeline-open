@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -50,28 +51,30 @@ const requireLocalFeedbackServer = Effect.fn("cli.feedback.requireLocalFeedbackS
   origin: string,
 ) {
   const httpClient = yield* HttpClient.HttpClient;
+  const unverified = () =>
+    new ThreadToolFailedError({
+      tool: "t3_feedback",
+      detail:
+        "Could not verify that the running Pipeline server saves feedback locally only. Restart or update the server before running `pipeline feedback`.",
+    });
   const response = yield* httpClient
     .execute(HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, origin).toString()))
     .pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.timeout(ENVIRONMENT_PROBE_TIMEOUT),
       Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })),
     );
-  const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
+  if (response.status !== 200) return yield* unverified();
+  const descriptor = yield* HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)(
+    response,
+  ).pipe(
     Effect.tapError((cause) =>
       Effect.logDebug("Could not decode environment descriptor before feedback submission", {
         origin,
         cause,
       }),
     ),
-    Effect.mapError(
-      () =>
-        new ThreadToolFailedError({
-          tool: "t3_feedback",
-          detail:
-            "Could not verify that the running Pipeline server saves feedback locally only. Restart or update the server before running `pipeline feedback`.",
-        }),
-    ),
+    Effect.mapError(unverified),
   );
   if (descriptor.capabilities.localAgentFeedback !== true) {
     return yield* new ThreadToolFailedError({
@@ -205,8 +208,8 @@ export const feedbackCommand = Command.make("feedback", {
   Command.withHandler(({ baseDir, kind, subject, expected, actual, workaround }) =>
     withThreadTools(
       { baseDir, json: true, clientLabel: FEEDBACK_CLI_CLIENT_LABEL },
-      Effect.fn("cli.feedback.submit")(function* (tools) {
-        yield* requireLocalFeedbackServer(tools.origin);
+      Effect.fn("cli.feedback.submit")(function* (tools, origin) {
+        yield* requireLocalFeedbackServer(origin);
         const report = yield* tools.call(
           "t3_feedback",
           { kind, subject, expected, actual, workaround },
