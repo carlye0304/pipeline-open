@@ -132,7 +132,10 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import {
+  threadHtmlRenderAttachmentIds,
+  threadViewedImageAttachmentIds,
+} from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -10604,6 +10607,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHEN item.inline_work_output = 1 THEN item.payload_json LIKE '%htmlRender%'
           OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
           OR item.payload_json LIKE '%preview_recording_stop%'
+          OR item.payload_json LIKE '%"viewedImageAttachmentId"%'
         WHEN octet_length(item.payload_json) <= 65536
           THEN item.payload_json LIKE '%preview_recording_stop%'
         ELSE 0 END`;
@@ -10647,10 +10651,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           yield* visitPayloadPages(keys, (_key, payload) =>
             Effect.sync(() => {
               if (payload === undefined) return;
-              const { toolName, output } = parseEncodedPayload(payload);
+              const { toolName, output, viewedImageAttachmentId } = parseEncodedPayload(payload);
               renders.push(
                 ...threadHtmlRenderAttachmentIds(threadId, [
                   { toolName: typeof toolName === "string" ? toolName : null, output },
+                ]),
+                ...threadViewedImageAttachmentIds(threadId, [
+                  {
+                    viewedImageAttachmentId:
+                      typeof viewedImageAttachmentId === "string" ? viewedImageAttachmentId : null,
+                  },
                 ]),
               );
             }),

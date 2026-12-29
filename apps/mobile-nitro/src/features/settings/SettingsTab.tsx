@@ -8,12 +8,11 @@ import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavi
 import { detailScreens } from "../../navigation/detailScreens.tsx";
 import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
-import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
+import type { DetailRoutes, SettingsRoutes } from "../../routes.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
-import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "../usage/UsageScreen.tsx";
 import {
   AboutScreen,
@@ -81,9 +80,7 @@ import {
   VoiceScreen,
 } from "./VoiceScreens.tsx";
 
-const SettingsStack = createSheetSplitNavigator<
-  SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
->();
+const SettingsStack = createSheetSplitNavigator<SettingsRoutes & DetailRoutes>();
 
 /** Matches apps/mobile's pageRoute({ itemStyle: "standard" }) on iOS Settings pages without their own NavigationBar. */
 function standardSettings<P extends object>(Component: ComponentType<P>): ComponentType<P> {
@@ -122,7 +119,6 @@ const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
-const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
   const m = useMessages();
@@ -521,11 +517,6 @@ export function SettingsTab() {
         component={UsageScreen}
         getId={() => "OverflowUsage"}
         options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
-      />
-      <SettingsStack.Screen
-        name="UsageAccount"
-        component={StandardUsageAccountScreen}
-        options={{ title: m(msg({ context: "screen title" })`Account`) }}
       />
       {detailScreens(m)}
     </SettingsStack.Navigator>

@@ -18,15 +18,12 @@ import {
   formatResetsIn,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
-import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
 import { memo, useState } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
-import { ensureLocalApi } from "../../localApi";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -35,7 +32,6 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ResetCreditDialog, useResetCredit } from "../usage/UsageLimits";
-import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { composerFloatingLayerProps } from "./composerEventScope";
 
 const EMPTY_SOURCES: UsageLimitSourceSnapshots = [];
@@ -260,7 +256,6 @@ export const ComposerUsageIndicator = memo(function ComposerUsageIndicator({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -322,17 +317,6 @@ export const ComposerUsageIndicator = memo(function ComposerUsageIndicator({
       ),
     );
     setRefreshing(false);
-  };
-
-  const handleOpenUsagePage = () => {
-    saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
-    setOpen(false);
-    void navigate({ to: "/usage" });
-  };
-
-  const handleOpenExternalUsage = (url: string) => {
-    setOpen(false);
-    void ensureLocalApi().shell.openExternal(url);
   };
 
   const formatCredits = (credits: NonNullable<ComposerUsageLimitsSummary["credits"]>): string => {
@@ -478,41 +462,6 @@ export const ComposerUsageIndicator = memo(function ComposerUsageIndicator({
                   ) : null}
                 </div>
               ) : null}
-            </div>
-
-            <div className="flex items-center justify-between gap-1 border-t border-border/60 px-2 py-1.5">
-              {summary.externalUsage ? (
-                <>
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => handleOpenExternalUsage(summary.externalUsage!.url)}
-                  >
-                    <span className="truncate">
-                      <T>Manage usage</T>
-                    </span>
-                    <ExternalLinkIcon
-                      aria-hidden="true"
-                      className="size-3 shrink-0 text-muted-foreground"
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={handleOpenUsagePage}
-                  >
-                    <T>All usage</T>
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  onClick={handleOpenUsagePage}
-                >
-                  <T>Manage usage</T>
-                </button>
-              )}
             </div>
           </div>
         </PopoverPopup>

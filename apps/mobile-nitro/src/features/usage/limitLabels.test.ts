@@ -2,7 +2,7 @@ import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsage
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { refillLabel, resetLabels } from "./limitLabels.ts";
+import { resetLabels } from "./limitLabels.ts";
 
 const now = Date.parse("2026-11-27T12:00:00.000Z");
 const windowResetting = (resetsAt: string | undefined) =>
@@ -30,10 +30,4 @@ describe("resetLabels", () => {
       "Resets momentarily",
     );
   });
-});
-
-it("labels the next refill with its share of the pool", () => {
-  expect(refillLabel(windowResetting("2026-11-27T15:05:00.000Z"), now, 25, mSource)).toBe(
-    "+25% in 3h 5m",
-  );
 });

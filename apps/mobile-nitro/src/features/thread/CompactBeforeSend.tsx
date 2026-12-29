@@ -13,7 +13,7 @@ import { environmentThreadDetails } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
+import { useNowMinuteMs } from "../../lib/clock.ts";
 
 const NO_THREAD = Atom.make(null);
 

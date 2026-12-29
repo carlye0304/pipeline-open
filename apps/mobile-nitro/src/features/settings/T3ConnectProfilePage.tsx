@@ -23,7 +23,7 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
-import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
+import { useNowMinuteMs } from "../../lib/clock.ts";
 import {
   decideManagedRelayHostRequestCommand,
   deregisterRelayEnvironment,

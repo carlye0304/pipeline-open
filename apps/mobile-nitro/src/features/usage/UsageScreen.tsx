@@ -25,32 +25,18 @@ import {
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import { useNavigation } from "nitro-ui-navigation";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
+import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import {
-  ManageUsage,
-  selectPresentations,
-  useRefreshLimits,
-  useUsageLimitBlocks,
-} from "./UsageLimits.tsx";
 import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
@@ -60,12 +46,11 @@ import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type UsageView = UsageChartMetric | "limits";
+type UsageView = UsageChartMetric;
 const TOKENS_LABEL = msg({ context: "usage view tab" })`Tokens`;
 const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
   { value: "tokens", label: TOKENS_LABEL },
-  { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
@@ -86,39 +71,18 @@ const sameBlock = (left: BlockItem, right: BlockItem) =>
     ? left.signature === right.signature
     : left.node === right.node;
 
-function useIsFocused(): boolean {
-  const navigation = useNavigation();
-  return useSyncExternalStore(
-    (onChange) => {
-      const offFocus = navigation.addListener("focus", onChange);
-      const offBlur = navigation.addListener("blur", onChange);
-      return () => {
-        offFocus();
-        offBlur();
-      };
-    },
-    () => navigation.isFocused(),
-  );
-}
-
 export function UsageScreen() {
   const theme = useTheme();
   const m = useMessages();
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const insets = useSafeArea("left", "right");
   const listBottomPadding = useListBottomPadding(18);
-  const [view, setView] = useState<UsageView>("limits");
-  const [windowSelection, setWindowSelection] = useState<{
-    readonly days: number;
-    readonly window: ReturnType<typeof makeWindow>;
-  } | null>(null);
-  const showingLimits = view === "limits";
-  const accessPending = useAtomValue(usageAccessPendingAtom);
-  const loadsUsage = !showingLimits || accessPending;
-  const resolvedWindowSelection =
-    loadsUsage && windowSelection === null ? { days: 30, window: makeWindow(30) } : windowSelection;
-  const windowDays = resolvedWindowSelection?.days ?? 30;
-  const window = resolvedWindowSelection?.window ?? null;
+  const [view, setView] = useState<UsageView>("cost");
+  const [windowSelection, setWindowSelection] = useState(() => ({
+    days: 30,
+    window: makeWindow(30),
+  }));
+  const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
@@ -129,7 +93,7 @@ export function UsageScreen() {
     window,
     selectedEnvironmentIds,
     hiddenProviders,
-    loadsUsage,
+    true,
   );
   const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
     environment.accessRequests.map(({ instanceId, driver }) => ({
@@ -139,45 +103,32 @@ export function UsageScreen() {
       driver,
     })),
   );
-  const isFocused = useIsFocused();
-  const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
-  const sourceMessages = showingLimits
-    ? []
-    : usageSourceMessages(
-        selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-        m,
-      );
+  const sourceMessages = usageSourceMessages(
+    selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
+    m,
+  );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
-  const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
+  const metric: UsageChartMetric = view;
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const progress = showingLimits
-    ? { label: null, dimmed: false }
-    : usageProgress(
-        selectedEnvironments,
-        {
-          refreshing: refreshingUsage,
-          providerLabel,
-        },
-        m,
-      );
+  const progress = usageProgress(
+    selectedEnvironments,
+    {
+      refreshing: refreshingUsage,
+      providerLabel,
+    },
+    m,
+  );
 
-  const selectView = useCallback((next: UsageView) => {
-    if (next !== "limits") {
-      setWindowSelection((current) => current ?? { days: 30, window: makeWindow(30) });
-    }
-    setView(next);
-  }, []);
   const selectWindow = (days: number) =>
     setWindowSelection({ days, window: makeWindow(days, undefined, days === 1 ? "hour" : "day") });
   const refreshWindow = () => {
     if (refreshingRef.current) return;
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
     if (
-      window === null ||
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
       nextWindow.sinceTime !== window.sinceTime ||
@@ -194,11 +145,9 @@ export function UsageScreen() {
   };
 
   const chartDays =
-    window === null
-      ? []
-      : isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
-        ? enumerateHourStarts(window.sinceTime, window.untilTime)
-        : enumerateDays(window.sinceDay, window.untilDay);
+    isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
+      ? enumerateHourStarts(window.sinceTime, window.untilTime)
+      : enumerateDays(window.sinceDay, window.untilDay);
   const chartTotals: readonly DailyTotals[] = isPast24Hours
     ? merged.hourly.map((hour) => ({
         day: hour.hourStart,
@@ -255,7 +204,7 @@ export function UsageScreen() {
 
   const filters = [
     ...(showEnvironmentFilter ? [environmentFilter] : []),
-    ...(!showingLimits && environments.length > 0 ? [providerFilter] : []),
+    ...(environments.length > 0 ? [providerFilter] : []),
   ];
 
   const blocks: { key: string; node: ReactNode; signature?: string }[] = [];
@@ -280,30 +229,17 @@ export function UsageScreen() {
       <SegmentedControl
         options={VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }))}
         selected={view}
-        onSelect={selectView}
+        onSelect={setView}
       />
     ),
-    [m, selectView, view],
+    [m, view],
   );
-  const failedLabelsKey = limits.failedLabels.join("\0");
-  const stableFailedLabels = useMemo(
-    () => (failedLabelsKey === "" ? [] : failedLabelsKey.split("\0")),
-    [failedLabelsKey],
-  );
-  const limitBlocks = useUsageLimitBlocks({
-    enabled: showingLimits,
-    now: limits.now,
-    failedLabels: stableFailedLabels,
-    selectedEnvironmentIds,
-  });
 
   add("view", viewBlock);
 
   if (accessPrompts.length > 0) {
     add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
-  } else if (showingLimits) {
-    for (const block of limitBlocks) blocks.push(block);
-  } else if (window !== null) {
+  } else {
     add(
       "window",
       <View layout={{ paddingTop: 10, paddingBottom: 12 }}>
@@ -454,11 +390,11 @@ export function UsageScreen() {
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
-        {...(showingLimits || canReadDiagnostics
+        {...(canReadDiagnostics
           ? {
               refreshControl: {
-                refreshing: showingLimits ? limits.refreshing : refreshingUsage,
-                onRefresh: showingLimits ? () => void limits.refresh() : refreshWindow,
+                refreshing: refreshingUsage,
+                onRefresh: refreshWindow,
               },
             }
           : {})}
@@ -497,6 +433,15 @@ function ColorKey(props: { readonly color: string }) {
   );
 }
 
+function selectPresentations<Value>(
+  presentations: ReadonlyMap<EnvironmentId, Value>,
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
+): ReadonlyMap<EnvironmentId, Value> {
+  return selectedEnvironmentIds === null
+    ? presentations
+    : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
+}
+
 function ChatGptUsageSummary(props: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
 }) {
@@ -508,6 +453,7 @@ function ChatGptUsageSummary(props: {
     m,
   ).find((link) => link.url === CHATGPT_USAGE_URL);
   if (!usage) return null;
+  const host = URL.canParse(usage.url) ? new URL(usage.url).host : usage.url;
   return (
     <View layout={{ gap: 4 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -515,7 +461,7 @@ function ChatGptUsageSummary(props: {
         <Text fontSize={14} color={theme.foreground} layout={{ flex: 1 }}>
           {m(msg("ChatGPT shared usage"))}
         </Text>
-        <ManageUsage url={usage.url} />
+        <OpenLink url={usage.url} label={m(msg`Manage usage at ${{ host }}`)} />
       </View>
       <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
         {m(

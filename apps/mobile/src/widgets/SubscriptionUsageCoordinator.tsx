@@ -22,7 +22,7 @@ function makeSnapshotAtom(resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
       get(environmentPresentations.presentationsWithProvidersAtom),
-      Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
+      Linking.createURL("settings/usage"),
       Platform.OS === "android" ? Infinity : 6,
       resolve,
     ),

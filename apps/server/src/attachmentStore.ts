@@ -121,6 +121,12 @@ export function chatAttachmentStableKey(
   return `${messageId}:${index}:${digest}`;
 }
 
+/** Content-addressed per thread so identical reads reuse one file while overwrites keep both. */
+export function createViewedImageAttachmentId(threadId: string, bytes: Uint8Array): string | null {
+  const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  return createDeterministicAttachmentId(threadId, `viewed-image:${digest}`);
+}
+
 export function parseThreadSegmentFromAttachmentId(attachmentId: string): string | null {
   const normalizedId = normalizeAttachmentRelativePath(attachmentId);
   if (!normalizedId || normalizedId.includes("/") || normalizedId.includes(".")) {
@@ -165,6 +171,22 @@ export function threadHtmlRenderAttachmentIds(
       mcpAppFromToolItem(item)?.attachmentId ??
       previewRecordingIdFromToolItem(item);
     return attachmentId !== undefined &&
+      parseThreadSegmentFromAttachmentId(attachmentId) === segment
+      ? [attachmentId]
+      : [];
+  });
+}
+
+/** Only this thread's ids qualify, preserving source snapshots when deleting a fork. */
+export function threadViewedImageAttachmentIds(
+  threadId: string,
+  items: Iterable<{ readonly viewedImageAttachmentId?: string | null | undefined }>,
+) {
+  const segment = toSafeThreadAttachmentSegment(threadId);
+  if (segment === null) return [];
+  return Array.from(items).flatMap((item) => {
+    const attachmentId = item.viewedImageAttachmentId;
+    return typeof attachmentId === "string" &&
       parseThreadSegmentFromAttachmentId(attachmentId) === segment
       ? [attachmentId]
       : [];

@@ -23,12 +23,11 @@ import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
-import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
-import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
+import { ResetCredits } from "../usage/ResetCredits.tsx";
 import { useProviderColors } from "../usage/usageColors.ts";
 import { usageProviderKind } from "../usage/usageProviders.ts";
 
@@ -213,9 +212,6 @@ function AccountLimits(props: {
           <WindowRow key={window.id} window={window} color={color} now={now} />
         ))
       )}
-      {account.limits.externalUsage ? (
-        <OpenLink url={account.limits.externalUsage.url} label={m(msg("Manage usage"))} />
-      ) : null}
       {resetCreditInput && account.limits.resetCredits ? (
         <ResetCredits
           environmentId={props.environmentId}

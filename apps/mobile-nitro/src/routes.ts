@@ -435,12 +435,6 @@ export type SettingsRoutes = {
 
 export type UsageRoutes = {
   Usage: undefined;
-  UsageAccount: {
-    readonly accountKey: string;
-    readonly windowId: string;
-    readonly windowKind: "session" | "weekly" | "monthly" | "other";
-    readonly environmentIds: readonly string[] | null;
-  };
 };
 
 /** The Chats, PRs, and Issues tabs' stacks: their root screen, then the details they push. */

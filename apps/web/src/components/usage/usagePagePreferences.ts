@@ -5,17 +5,28 @@ import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalSt
 
 const STORAGE_KEY = "t3code:usage-page-preferences:v1";
 const UsagePagePreferencesSchema = Schema.Struct({
+  metric: Schema.Literals(["cost", "tokens"]),
+  windowDays: Schema.Literals([1, 7, 30, 90]),
+  hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
+});
+// Older versions could save `metric: "limits"`; accept and normalize it instead of dropping the rest.
+const StoredUsagePagePreferencesSchema = Schema.Struct({
   metric: Schema.Literals(["cost", "tokens", "limits"]),
   windowDays: Schema.Literals([1, 7, 30, 90]),
   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
 });
 export type UsagePagePreferences = typeof UsagePagePreferencesSchema.Type;
 
-const DEFAULT_PREFERENCES: UsagePagePreferences = { metric: "limits", windowDays: 30 };
+const DEFAULT_PREFERENCES: UsagePagePreferences = { metric: "cost", windowDays: 30 };
 
 export function readUsagePagePreferences(): UsagePagePreferences {
   try {
-    return getLocalStorageItem(STORAGE_KEY, UsagePagePreferencesSchema) ?? DEFAULT_PREFERENCES;
+    const stored = getLocalStorageItem(STORAGE_KEY, StoredUsagePagePreferencesSchema);
+    if (!stored) return DEFAULT_PREFERENCES;
+    return {
+      ...stored,
+      metric: stored.metric === "tokens" ? "tokens" : "cost",
+    };
   } catch (error) {
     console.error("Could not read Usage page preferences.", error);
     return DEFAULT_PREFERENCES;

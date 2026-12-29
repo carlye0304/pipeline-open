@@ -33,7 +33,6 @@ import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayou
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
-import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
@@ -145,11 +144,6 @@ function UsageTab() {
         name="Usage"
         component={UsageScreen}
         options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
-      />
-      <UsageStack.Screen
-        name="UsageAccount"
-        component={UsageAccountScreen}
-        options={{ title: m(msg({ context: "screen title" })`Account`) }}
       />
     </UsageStack.Navigator>
   );

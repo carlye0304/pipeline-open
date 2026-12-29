@@ -130,6 +130,24 @@ export const readImageDimensionsFromOpenFile = (filePath: string, file: OpenMedi
     Effect.orElseSucceed((): ImageDimensions | null => null),
   );
 
+/** Reads an already-opened regular file up to `maxBytes`, returning null if empty or larger. */
+export const readOpenMediaFileBytes = (filePath: string, file: OpenMediaFile, maxBytes: number) =>
+  Effect.tryPromise({
+    try: async (): Promise<Uint8Array | null> => {
+      if (file.info.size <= 0n || file.info.size > BigInt(maxBytes)) return null;
+      const size = Number(file.info.size);
+      const buffer = new Uint8Array(size);
+      let offset = 0;
+      while (offset < size) {
+        const { bytesRead } = await file.handle.read(buffer, offset, size - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      return offset === 0 ? null : offset === size ? buffer : buffer.subarray(0, offset);
+    },
+    catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
+  });
+
 // Non-blocking open prevents swapped-in FIFOs from hanging the request.
 export const readImageDimensionsFromHeader = (filePath: string) =>
   openMediaFile(filePath).pipe(

@@ -15,7 +15,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
+import { useNowMinuteMs } from "../../lib/clock.ts";
 
 const EMPTY_SOURCES: UsageLimitSourceSnapshots = [];
 
