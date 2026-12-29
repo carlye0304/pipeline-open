@@ -490,6 +490,7 @@ export interface ChatComposerHandle {
     expandedCursor: number;
     contextIds: string[];
   };
+  clearPendingAnswer: () => void;
   resetCursorState: (options?: {
     cursor?: number;
     prompt?: string;
@@ -3206,7 +3207,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useLayoutEffect(() => {
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
-  }, [submitComposerStable]);
+  }, [submitComposerRef, submitComposerStable]);
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     onKeyDown: (event) => {
@@ -3941,7 +3942,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingUserInputs,
       supportsQuestionAttachments,
       isLiteralPendingAnswer,
-      projectSelectionRequired,
       questionAttachmentTarget,
       attachmentTargetKey,
       attachmentDraftTarget,
@@ -4330,9 +4330,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
         const draftKey = attachmentTargetKeyRef.current;
-        void addComposerAttachments(files, {
-          skipImageInlineChip: bypassAutoAttachment,
-        }).then((inserted) => {
+        void addComposerAttachments(files).then((inserted) => {
           if (!appendAtEnd || inserted) return;
           const sameDraft =
             composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
@@ -4815,6 +4813,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       readSnapshot: () => {
         return readComposerSnapshotStable();
+      },
+      clearPendingAnswer: () => {
+        if (activePendingProgress?.activeQuestion) {
+          applyPromptReplacementStable(0, promptRef.current.length, "", {
+            focusEditorAfterReplace: false,
+          });
+        }
       },
       resetCursorState: (options?: {
         cursor?: number;
