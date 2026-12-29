@@ -9,6 +9,7 @@ import { mSource, type M } from "gt-i18n";
 import {
   contextCompactionTokenCounts,
   liveThoughtLine,
+  resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolItemForDisplay,
@@ -250,6 +251,31 @@ describe("workEntriesViewedImages", () => {
         read("done", "/repo/b.png", "completed"),
       ]),
     ).toEqual([{ path: "/repo/b.png", pending: false }]);
+  });
+
+  it("prefers the stored attachment snapshot when resolving a viewed image", () => {
+    const threadId = ThreadId.make("thread-1");
+    expect(
+      resolveViewedImageAsset("/repo/__tmp_verify-popover.png", {
+        threadId,
+        workspaceRoot: "/repo",
+        attachmentId: "thread-1-01234567-89ab-cdef-0123-456789abcdef",
+      }),
+    ).toEqual({
+      resource: {
+        _tag: "attachment",
+        attachmentId: "thread-1-01234567-89ab-cdef-0123-456789abcdef",
+        fileName: "__tmp_verify-popover.png",
+      },
+      alt: "__tmp_verify-popover.png",
+      srcFragment: "",
+    });
+    expect(
+      resolveViewedImageAsset("/repo/__tmp_verify-popover.png", {
+        threadId,
+        workspaceRoot: "/repo",
+      })?.resource._tag,
+    ).toBe("media-file");
   });
 });
 

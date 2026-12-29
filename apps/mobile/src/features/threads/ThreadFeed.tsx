@@ -2583,7 +2583,7 @@ function renderFeedEntry(
     const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
     return (
       <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
-        {entry.images.map(({ path, pending, dimensions }) => (
+        {entry.images.map(({ path, pending, dimensions, attachmentId }) => (
           <View key={path} style={{ width: thumbnailWidth }}>
             {pending ? (
               // The running Read may not have written the file yet, so hold its frame unrequested.
@@ -2595,7 +2595,7 @@ function renderFeedEntry(
                 onPressPreview={props.onPressPreview}
               />
             ) : (
-              props.renderViewedImage(path, dimensions, thumbnailWidth)
+              props.renderViewedImage(path, dimensions, thumbnailWidth, attachmentId)
             )}
           </View>
         ))}
@@ -4526,10 +4526,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     path,
     storedSize,
     availableWidth = contentWidth,
+    attachmentId,
   ) => {
     const viewedImage = resolveViewedImageAsset(path, {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
+      attachmentId,
     });
     const media = viewedImage
       ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(path), {

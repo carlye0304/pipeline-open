@@ -77,6 +77,7 @@ export function displaySize(width: number, source: ImageDimensions | undefined) 
 
 export function ViewedImage(props: {
   readonly environmentId: EnvironmentId;
+  readonly path: string;
   readonly asset: NonNullable<ReturnType<typeof resolveViewedImageAsset>>;
   readonly width: number;
   readonly storedSize?: ImageDimensions | undefined;
@@ -84,9 +85,13 @@ export function ViewedImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.asset.resource);
-  const svg = /\.svg$/i.test(props.asset.resource.path);
+  const svg = /\.svg$/i.test(props.path);
   const bitmap = useAssetImageLoader(props.environmentId, props.asset.resource, svg ? null : state);
-  const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
+  const resourceKey =
+    props.asset.resource._tag === "attachment"
+      ? props.asset.resource.attachmentId
+      : props.asset.resource.path;
+  const cacheKey = `${props.environmentId}:${resourceKey}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
@@ -140,7 +145,13 @@ export function ViewedImages(props: {
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
   const resolved = props.images.map((entry) => ({
     ...entry,
-    asset: entry.pending ? null : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),
+    asset: entry.pending
+      ? null
+      : resolveViewedImageAsset(entry.path, {
+          threadId,
+          workspaceRoot,
+          attachmentId: entry.attachmentId,
+        }),
   }));
   const galleryItems: ReadonlyArray<ImageGalleryItem> = resolved.flatMap((entry) =>
     entry.asset !== null && !/\.svg$/i.test(entry.path)
@@ -166,8 +177,11 @@ export function ViewedImages(props: {
                 (item) =>
                   "resource" in item &&
                   item.resource._tag === asset.resource._tag &&
-                  "path" in item.resource &&
-                  item.resource.path === asset.resource.path,
+                  (asset.resource._tag === "attachment"
+                    ? item.resource._tag === "attachment" &&
+                      item.resource.attachmentId === asset.resource.attachmentId
+                    : item.resource._tag === "media-file" &&
+                      item.resource.path === asset.resource.path),
               );
         return (
           <View key={path} layout={{ width }}>
@@ -194,6 +208,7 @@ export function ViewedImages(props: {
               >
                 <ViewedImage
                   environmentId={environmentId}
+                  path={path}
                   asset={asset}
                   width={width}
                   storedSize={dimensions}

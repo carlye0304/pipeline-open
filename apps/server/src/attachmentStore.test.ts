@@ -10,10 +10,12 @@ import {
   chatAttachmentStableKey,
   createAttachmentId,
   createDeterministicAttachmentId,
+  createViewedImageAttachmentId,
   planAttachmentClaim,
   parseThreadSegmentFromAttachmentId,
   sweepStalePendingAttachments,
   threadHtmlRenderAttachmentIds,
+  threadViewedImageAttachmentIds,
 } from "./attachmentStore.ts";
 
 describe("attachmentStore", () => {
@@ -122,6 +124,21 @@ describe("threadHtmlRenderAttachmentIds", () => {
         render(other),
         render(createAttachmentId("thread-a", "html")!, { isError: true }),
         { toolName: "mcp__t3-code__html_preview", output: render(own).output },
+      ]),
+    ).toEqual([own]);
+  });
+});
+
+describe("threadViewedImageAttachmentIds", () => {
+  it("returns only viewed image snapshots belonging to this thread", () => {
+    const own = createViewedImageAttachmentId("thread-a", new Uint8Array([1, 2, 3]))!;
+    const other = createViewedImageAttachmentId("thread-b", new Uint8Array([1, 2, 3]))!;
+    expect(
+      threadViewedImageAttachmentIds("thread-a", [
+        { viewedImageAttachmentId: own },
+        { viewedImageAttachmentId: other },
+        { viewedImageAttachmentId: null },
+        {},
       ]),
     ).toEqual([own]);
   });

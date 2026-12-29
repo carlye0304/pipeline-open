@@ -48,6 +48,7 @@ import * as Stream from "effect/Stream";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import { ThreadViewers } from "./ThreadViewers.ts";
@@ -59,7 +60,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
+import { readMessageMediaSizes, snapshotViewedImage } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -834,6 +835,7 @@ export const layer: Layer.Layer<
   | EventSink.EventSinkV2
   | IdAllocator.IdAllocatorV2
   | ProviderEventIngestor.ProviderEventIngestorV2
+  | ServerConfig.ServerConfig
   | ServerSettings.ServerSettingsService
   | McpAppModelContext.McpAppModelContext
   | PreviewAgentActivity.PreviewAgentActivity
@@ -852,6 +854,7 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSink.EventSinkV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const serverConfig = yield* ServerConfig.ServerConfig;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const backgroundCompactionEnabled = serverSettings.getSettings.pipe(
       Effect.map((settings) => settings.backgroundCompactionEnabled),
@@ -2049,13 +2052,29 @@ export const layer: Layer.Layer<
             event.turnItem.type === "dynamic_tool" &&
             event.turnItem.status === "completed" &&
             event.turnItem.viewedImagePath !== undefined &&
-            event.turnItem.viewedImageDimensions === undefined
+            (event.turnItem.viewedImageDimensions === undefined ||
+              event.turnItem.viewedImageAttachmentId === undefined)
           ) {
-            const viewedImageDimensions = yield* readWithinDeadline(
-              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
+            const snapshot = yield* readWithinDeadline(
+              snapshotViewedImage(event.turnItem.viewedImagePath, input.checkpointScope.cwd, {
+                threadId: event.turnItem.threadId,
+                attachmentsDir: serverConfig.attachmentsDir,
+              }),
             );
-            return viewedImageDimensions
-              ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
+            const viewedImageDimensions =
+              event.turnItem.viewedImageDimensions ?? snapshot?.dimensions ?? undefined;
+            const viewedImageAttachmentId =
+              event.turnItem.viewedImageAttachmentId ?? snapshot?.attachmentId ?? undefined;
+            return viewedImageDimensions !== event.turnItem.viewedImageDimensions ||
+              viewedImageAttachmentId !== event.turnItem.viewedImageAttachmentId
+              ? {
+                  ...event,
+                  turnItem: {
+                    ...event.turnItem,
+                    ...(viewedImageDimensions !== undefined ? { viewedImageDimensions } : {}),
+                    ...(viewedImageAttachmentId !== undefined ? { viewedImageAttachmentId } : {}),
+                  },
+                }
               : event;
           }
           return event;

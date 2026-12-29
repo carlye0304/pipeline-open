@@ -111,6 +111,7 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
+  workEntryViewedImageAttachmentId,
   workEntryViewedImageDimensions,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -526,6 +527,7 @@ export type ViewedImageRenderer = (
   storedSize: AssetImageDimensions | undefined,
   /** Defaults to the feed's content width, which an expanded row spans. */
   availableWidth?: number,
+  attachmentId?: string | undefined,
 ) => ReactNode;
 
 export type RenderReasoning = (
@@ -1707,7 +1709,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : null}
           {viewedImagePath ? (
             <View className="pb-1.5">
-              {props.renderImage(viewedImagePath, workEntryViewedImageDimensions(row.workEntry))}
+              {props.renderImage(
+                viewedImagePath,
+                workEntryViewedImageDimensions(row.workEntry),
+                undefined,
+                workEntryViewedImageAttachmentId(row.workEntry),
+              )}
             </View>
           ) : null}
           <FilePreviewGallery

@@ -21,6 +21,7 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntryViewedImageAttachmentId,
   workEntryViewedImageDimensions,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -382,10 +383,11 @@ export function ViewedImagesTimelineRow({
   if (!threadRef) return null;
   return (
     <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
-      {row.images.map(({ path, pending, dimensions }) => {
+      {row.images.map(({ path, pending, dimensions, attachmentId }) => {
         const image = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          attachmentId,
         });
         return image ? (
           <ChatMarkdownAssetImage
@@ -638,6 +640,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? resolveViewedImageAsset(viewedImagePath, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          attachmentId: workEntryViewedImageAttachmentId(workEntry),
         })
       : null;
   const groupViewedImages = groupView?.viewedImages;

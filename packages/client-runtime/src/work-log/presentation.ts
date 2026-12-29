@@ -677,6 +677,14 @@ export function workEntryViewedImageDimensions(
   return item?.type === "dynamic_tool" ? item.viewedImageDimensions : undefined;
 }
 
+/** Snapshot stored under thread attachments when the tool finished, surviving later file deletion. */
+export function workEntryViewedImageAttachmentId(
+  entry: WorkLogPresentationEntry,
+): string | undefined {
+  const item = entry.structuredPayload;
+  return item?.type === "dynamic_tool" ? item.viewedImageAttachmentId : undefined;
+}
+
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??
@@ -685,21 +693,15 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   );
 }
 
-/** Distinct images the agent opened across a tool group, in viewing order. */
-export function workEntriesViewedImagePaths(
-  entries: ReadonlyArray<WorkLogPresentationEntry>,
-): string[] {
-  return workEntriesViewedImages(entries).flatMap(({ path, pending }) => (pending ? [] : path));
-}
-
 export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
   readonly dimensions?: AssetImageDimensions;
+  readonly attachmentId?: string;
 }
 
-/** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
+/** Distinct images the agent opened across a tool group, including ones a running Read is opening. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
@@ -711,17 +713,19 @@ export function workEntriesViewedImages(
     const pending = entry.toolLifecycleStatus === "inProgress";
     const earlier = imagesByPath.get(path);
     const dimensions = workEntryViewedImageDimensions(entry) ?? earlier?.dimensions;
+    const attachmentId = workEntryViewedImageAttachmentId(entry) ?? earlier?.attachmentId;
     imagesByPath.set(path, {
       path,
       pending: (earlier?.pending ?? true) && pending,
       ...(dimensions ? { dimensions } : {}),
+      ...(attachmentId ? { attachmentId } : {}),
     });
   }
   return [...imagesByPath.values()];
 }
 
 export interface ViewedImageAsset {
-  readonly resource: Extract<AssetResource, { readonly _tag: "media-file" }>;
+  readonly resource: Extract<AssetResource, { readonly _tag: "media-file" | "attachment" }>;
   readonly alt: string;
   readonly srcFragment: string;
 }
@@ -731,6 +735,7 @@ export function resolveViewedImageAsset(
   input: {
     readonly threadId: ThreadId;
     readonly workspaceRoot?: string | null | undefined;
+    readonly attachmentId?: string | null | undefined;
   },
 ): ViewedImageAsset | null {
   const source = viewedImageMarkdownSource(path);
@@ -747,6 +752,17 @@ export function resolveViewedImageAsset(
     resolvedFilePath,
   });
   if (media === null || media.access !== "environment") return null;
+  if (input.attachmentId) {
+    return {
+      resource: {
+        _tag: "attachment",
+        attachmentId: input.attachmentId,
+        ...(media.name ? { fileName: media.name } : {}),
+      },
+      alt: media.name,
+      srcFragment: media.srcFragment,
+    };
+  }
   return { resource: media.resource, alt: media.name, srcFragment: media.srcFragment };
 }
 
