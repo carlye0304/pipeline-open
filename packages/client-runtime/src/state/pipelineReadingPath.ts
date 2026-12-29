@@ -103,65 +103,7 @@ export function resolveDiffDestination(
   };
 }
 
-interface Step {
-  symbol: string;
-  kind: string;
-  service?: string;
-  path: string;
-  line: number;
-  children?: readonly Step[];
-}
-interface Chain {
-  kind: "pr" | "feature";
-  slices: readonly { label?: string; title: string; steps: readonly Step[] }[];
-}
-export function parseReadingChain(code: string): Chain | null {
-  if (code.length > 100_000) return null;
-  const label = (value: unknown): value is string =>
-    typeof value === "string" && !!value.trim() && value.length <= 500;
-  const record = (item: unknown): item is Record<string, unknown> =>
-    typeof item === "object" && item !== null;
-  let count = 0;
-  function step(value: unknown, depth: number): value is Step {
-    return (
-      ++count <= 300 &&
-      depth <= 12 &&
-      record(value) &&
-      label(value.symbol) &&
-      label(value.kind) &&
-      (value.service === undefined || label(value.service)) &&
-      label(value.path) &&
-      !/(^|\/)\.{1,2}(\/|$)|^\/|\\|[\u0000-\u001f]/.test(value.path) &&
-      typeof value.line === "number" &&
-      Number.isSafeInteger(value.line) &&
-      value.line > 0 &&
-      (value.children === undefined ||
-        (Array.isArray(value.children) && value.children.every((child) => step(child, depth + 1))))
-    );
-  }
-  try {
-    const data: unknown = JSON.parse(code);
-    if (
-      record(data) &&
-      (data.kind === "pr" || data.kind === "feature") &&
-      Array.isArray(data.slices) &&
-      data.slices.length > 0 &&
-      data.slices.every(
-        (slice) =>
-          record(slice) &&
-          label(slice.title) &&
-          (slice.label === undefined || slice.label === "" || label(slice.label)) &&
-          Array.isArray(slice.steps) &&
-          slice.steps.length > 0 &&
-          slice.steps.every((item) => step(item, 0)),
-      )
-    )
-      return data as unknown as Chain;
-  } catch {
-    return null;
-  }
-  return null;
-}
+export { parseReadingChain } from "@t3tools/contracts/pipelineReadingPath";
 
 const PATH_TRIGRAM_BUCKETS = 1 << 15;
 const PATH_TRIGRAM_MASK = PATH_TRIGRAM_BUCKETS - 1;

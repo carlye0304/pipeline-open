@@ -116,7 +116,7 @@ export const make = (
     search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query, options) {
       const terms = query
         .toLowerCase()
-        .split(/[^a-z0-9_]+/u)
+        .split(/[^\p{L}\p{N}_]+/u)
         .filter(Boolean);
       if (
         options?.mode === "deferred-proxy" &&

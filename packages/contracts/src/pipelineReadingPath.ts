@@ -3,6 +3,83 @@ import { NonNegativeInt, PositiveInt, ProjectId, ThreadId } from "./baseSchemas.
 
 const RepoPath = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096));
 const Revision = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+
+export const READING_CHAIN_MAX_CHARS = 100_000;
+export const READING_CHAIN_MAX_STEPS = 300;
+export const READING_CHAIN_MAX_DEPTH = 12;
+export const READING_CHAIN_MAX_LABEL_LENGTH = 500;
+export const READING_CHAIN_INVALID_PATH_PATTERN = /(^|\/)\.{1,2}(\/|$)|^\/|\\|[\u0000-\u001f]/;
+
+export const ReadingChainKind = Schema.Literals(["pr", "feature"]);
+export type ReadingChainKind = typeof ReadingChainKind.Type;
+
+export interface ReadingChainStep {
+  readonly symbol: string;
+  readonly kind: string;
+  readonly service?: string | undefined;
+  readonly path: string;
+  readonly line: number;
+  readonly children?: ReadonlyArray<ReadingChainStep> | undefined;
+}
+
+export interface ReadingChainSlice {
+  readonly label?: string | undefined;
+  readonly title: string;
+  readonly steps: ReadonlyArray<ReadingChainStep>;
+}
+
+export interface ReadingChain {
+  readonly kind: ReadingChainKind;
+  readonly slices: ReadonlyArray<ReadingChainSlice>;
+}
+
+export function parseReadingChain(code: string): ReadingChain | null {
+  if (code.length > READING_CHAIN_MAX_CHARS) return null;
+  const label = (value: unknown): value is string =>
+    typeof value === "string" && !!value.trim() && value.length <= READING_CHAIN_MAX_LABEL_LENGTH;
+  const record = (item: unknown): item is Record<string, unknown> =>
+    typeof item === "object" && item !== null;
+  let count = 0;
+  function step(value: unknown, depth: number): value is ReadingChainStep {
+    return (
+      ++count <= READING_CHAIN_MAX_STEPS &&
+      depth <= READING_CHAIN_MAX_DEPTH &&
+      record(value) &&
+      label(value.symbol) &&
+      label(value.kind) &&
+      (value.service === undefined || label(value.service)) &&
+      label(value.path) &&
+      !READING_CHAIN_INVALID_PATH_PATTERN.test(value.path) &&
+      typeof value.line === "number" &&
+      Number.isSafeInteger(value.line) &&
+      value.line > 0 &&
+      (value.children === undefined ||
+        (Array.isArray(value.children) && value.children.every((child) => step(child, depth + 1))))
+    );
+  }
+  try {
+    const data: unknown = JSON.parse(code);
+    if (
+      record(data) &&
+      (data.kind === "pr" || data.kind === "feature") &&
+      Array.isArray(data.slices) &&
+      data.slices.length > 0 &&
+      data.slices.every(
+        (slice) =>
+          record(slice) &&
+          label(slice.title) &&
+          (slice.label === undefined || slice.label === "" || label(slice.label)) &&
+          Array.isArray(slice.steps) &&
+          slice.steps.length > 0 &&
+          slice.steps.every((item) => step(item, 0)),
+      )
+    )
+      return data as unknown as ReadingChain;
+  } catch {
+    return null;
+  }
+  return null;
+}
 export class ReadingPathInvalid extends Schema.TaggedError<ReadingPathInvalid>()(
   "ReadingPathInvalid",
   { code: Schema.Literals(["project", "repository", "reference", "file"]) },

@@ -1172,6 +1172,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "reading-chain": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Built ${{ count }} reading chain`,
+                other: part`Built ${{ count }} reading chains`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to build ${{ count }} reading chain`,
+                other: part`Tried to build ${{ count }} reading chains`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "send-to-user": {
       const count = selected.length;
       label = done

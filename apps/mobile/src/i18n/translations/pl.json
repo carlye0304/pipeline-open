@@ -3468,6 +3468,8 @@
   ],
   "610a9e5faa8b697b": [["count", "plural", { "few": ["Wyrenderowano ", ["count"], " strony HTML"], "many": ["Wyrenderowano ", ["count"], " stron HTML"], "one": ["Wyrenderowano ", ["count"], " stronę HTML"], "other": ["Wyrenderowano ", ["count"], " stron HTML"] }]],
   "d3a26798256de86d": [["count", "plural", { "few": ["Próbowano wyrenderować ", ["count"], " strony HTML"], "many": ["Próbowano wyrenderować ", ["count"], " stron HTML"], "one": ["Próbowano wyrenderować ", ["count"], " stronę HTML"], "other": ["Próbowano wyrenderować ", ["count"], " stron HTML"] }]],
+  "4e2abaafa50a3612": [["count", "plural", { "few": ["Zbudowano ", ["count"], " łańcuchy czytania"], "many": ["Zbudowano ", ["count"], " łańcuchów czytania"], "one": ["Zbudowano ", ["count"], " łańcuch czytania"], "other": ["Zbudowano ", ["count"], " łańcucha czytania"] }]],
+  "015fa9e847561bf4": [["count", "plural", { "few": ["Próbowano zbudować ", ["count"], " łańcuchy czytania"], "many": ["Próbowano zbudować ", ["count"], " łańcuchów czytania"], "one": ["Próbowano zbudować ", ["count"], " łańcuch czytania"], "other": ["Próbowano zbudować ", ["count"], " łańcucha czytania"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "few": ["Wysłano ", ["count"], " wiadomości"], "many": ["Wysłano ", ["count"], " wiadomości"], "one": ["Wysłano ", ["count"], " wiadomość"], "other": ["Wysłano ", ["count"], " wiadomości"] }]],
   "d614e1263207ab30": [["count", "plural", { "few": ["Próbowano wysłać ", ["count"], " wiadomości"], "many": ["Próbowano wysłać ", ["count"], " wiadomości"], "one": ["Próbowano wysłać ", ["count"], " wiadomość"], "other": ["Próbowano wysłać ", ["count"], " wiadomości"] }]],
   "8c1d2bab52241228": [["count", "plural", { "few": ["Wypisano wątki ", ["count"], " razy"], "many": ["Wypisano wątki ", ["count"], " razy"], "one": ["Wypisano wątki ", ["count"], " raz"], "other": ["Wypisano wątki ", ["count"], " razy"] }]],
@@ -5523,6 +5525,9 @@
   ],
   "2a97245638df3df5": [
     ["status", "select", { "completed": "Wyrenderowano stronę HTML", "declined": "Odmówiono renderowania strony HTML", "failed": "Nie udało się wyrenderować strony HTML", "inProgress": "Renderowanie strony HTML", "other": "Renderowanie strony HTML", "stopped": "Zatrzymano renderowanie strony HTML" }]
+  ],
+  "67fbdac9707c17c5": [
+    ["status", "select", { "completed": "Zbudowano łańcuch czytania", "declined": "Odrzucono budowanie łańcucha czytania", "failed": "Nie udało się zbudować łańcucha czytania", "inProgress": "Budowanie łańcucha czytania", "other": "Budowanie łańcucha czytania", "stopped": "Zatrzymano budowanie łańcucha czytania" }]
   ],
   "cee760b7b971a842": [["status", "select", { "completed": "Wysłano wiadomość", "declined": "Odmówiono wysłania wiadomości", "failed": "Nie udało się wysłać wiadomości", "inProgress": "Wysyłanie wiadomości", "other": "Wysyłanie wiadomości", "stopped": "Zatrzymano wysyłanie wiadomości" }]],
   "e9425ec49c42b470": "Myśl",

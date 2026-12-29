@@ -95,6 +95,7 @@ export type T3McpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
+  | "reading-chain"
   | "send-to-user"
   | "feedback"
   | "tool-search";
@@ -496,6 +497,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+  reading_chain: tool(["Build", "Building", "Built", "a reading chain"], "reading-chain"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "Pipeline feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "Pipeline tools"], "tool-search"),

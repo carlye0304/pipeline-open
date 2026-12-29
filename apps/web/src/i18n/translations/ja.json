@@ -340,6 +340,8 @@
   "0d15945149507ad6": [["count", "plural", { "other": [["count"], " 件の HTML ページをプレビューしようとしました"] }]],
   "610a9e5faa8b697b": [["count", "plural", { "other": [["count"], " 件の HTML ページをレンダリングしました"] }]],
   "d3a26798256de86d": [["count", "plural", { "other": [["count"], " 件の HTML ページをレンダリングしようとしました"] }]],
+  "4e2abaafa50a3612": [["count", "plural", { "other": [["count"], " 件のリーディングチェーンを作成しました"] }]],
+  "015fa9e847561bf4": [["count", "plural", { "other": [["count"], " 件のリーディングチェーンを作成しようとしました"] }]],
   "2fdb19ea67ff5c1b": [["count", "plural", { "other": [["count"], " 件のメッセージを送信しました"] }]],
   "d614e1263207ab30": [["count", "plural", { "other": [["count"], " 件のメッセージを送信しようとしました"] }]],
   "8c1d2bab52241228": [["count", "plural", { "other": ["スレッドを ", ["count"], " 回一覧表示しました"] }]],
@@ -2135,6 +2137,20 @@
         "inProgress": "HTML ページをレンダリングしています",
         "other": "HTML ページをレンダリングしています",
         "stopped": "HTML ページのレンダリングを中止しました"
+      }
+    ]
+  ],
+  "67fbdac9707c17c5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "リーディングチェーンを作成しました",
+        "declined": "リーディングチェーンの作成は拒否されました",
+        "failed": "リーディングチェーンを作成できませんでした",
+        "inProgress": "リーディングチェーンを作成しています",
+        "other": "リーディングチェーンを作成しています",
+        "stopped": "リーディングチェーンの作成を中止しました"
       }
     ]
   ],

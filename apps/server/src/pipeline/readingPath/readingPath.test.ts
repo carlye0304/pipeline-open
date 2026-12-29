@@ -1,16 +1,24 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { parseReadingChain } from "@t3tools/contracts/pipelineReadingPath";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import { makeThread, threadCreatedEvent } from "../../../testkit/PersistenceFixtures.ts";
+import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Projects from "../../orchestration-v2/ProjectStore.ts";
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
@@ -19,6 +27,7 @@ import { layerKnowledgeTest } from "../knowledge.testkit.ts";
 import * as ReadingPath from "./service.ts";
 
 const projectId = ProjectId.make("reading-path-project");
+const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
 const timestamp = "2026-12-28T00:00:00.000Z";
 const offline = Layer.succeed(VcsProcess.VcsProcess, {
   run: ({ operation, command, cwd }) =>
@@ -384,4 +393,259 @@ describe("Code workbench", () => {
       }).pipe(Effect.provide(testLayer));
     }),
   );
+
+  it.live("validates reading chains across mounted repos, worktrees, and plain folders", () =>
+    Effect.gen(function* () {
+      const repo = yield* fixture();
+      const service = yield* ReadingPath.ReadingPathService;
+      yield* repo.fs.writeFileString(repo.path.join(repo.repoPath, ".env"), "SECRET=1\n");
+      yield* repo.fs.symlink(
+        repo.path.join(repo.repoPath, ".env"),
+        repo.path.join(repo.repoPath, "secret-link.ts"),
+      );
+
+      const built = yield* service.readingChain({
+        projectId,
+        kind: "feature",
+        slices: [
+          {
+            label: "Slice A",
+            title: "Core call path",
+            steps: [
+              {
+                symbol: "a",
+                kind: "function",
+                path: "./a.ts",
+                line: 3,
+                children: [
+                  { symbol: "b", kind: "function", path: "b.ts", line: 1 },
+                  { symbol: "widget", kind: "function", path: "client/widget.py", line: 1 },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      assert.equal(built.kind, "feature");
+      assert.equal(built.sliceCount, 1);
+      assert.equal(built.stepCount, 3);
+      assert.sameMembers([...built.repositories], ["service", "client"]);
+      assert.isTrue(built.markdownBlock.startsWith("```reading-chain\n"));
+      assert.isTrue(built.markdownBlock.endsWith("\n```"));
+      const json = built.markdownBlock.slice("```reading-chain\n".length, -"\n```".length);
+      const parsed = parseReadingChain(json);
+      assert.isNotNull(parsed);
+      assert.deepEqual(parsed, {
+        kind: "feature",
+        slices: [
+          {
+            label: "Slice A",
+            title: "Core call path",
+            steps: [
+              {
+                symbol: "a",
+                kind: "function",
+                service: "service",
+                path: "a.ts",
+                line: 3,
+                children: [
+                  { symbol: "b", kind: "function", service: "service", path: "b.ts", line: 1 },
+                  {
+                    symbol: "widget",
+                    kind: "function",
+                    service: "client",
+                    path: "widget.py",
+                    line: 1,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+
+      const invalid = yield* Effect.flip(
+        service.readingChain({
+          projectId,
+          kind: "pr",
+          slices: [
+            {
+              title: "Broken chain",
+              steps: [
+                { symbol: "missing", kind: "function", path: "does-not-exist.ts", line: 1 },
+                { symbol: "oob", kind: "function", path: "a.ts", line: 999 },
+                { symbol: "env", kind: "const", path: ".env", line: 1 },
+                { symbol: "symlink", kind: "const", path: "secret-link.ts", line: 1 },
+                { symbol: "traversal", kind: "const", path: "../escape.ts", line: 1 },
+                { symbol: "badService", kind: "function", service: "nope", path: "a.ts", line: 1 },
+              ],
+            },
+          ],
+        }),
+      );
+      assert.equal(invalid._tag, "ReadingChainValidationError");
+      assert.include(invalid.message, "does-not-exist.ts");
+      assert.include(invalid.message, "line 999 is out of range");
+      assert.include(invalid.message, '(env): "path" must be a valid repository-relative path');
+      assert.include(invalid.message, "secret-link.ts");
+      assert.include(
+        invalid.message,
+        '(traversal): "path" must be a valid repository-relative path',
+      );
+      assert.include(invalid.message, 'unknown service "nope"');
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("omits service on plain non-Git folders so ReadingChainCard opens them", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "reading-chain-plain-" });
+      yield* fs.makeDirectory(path.join(root, "src"));
+      yield* fs.writeFileString(path.join(root, "src", "main.ts"), "export const x = 1;\n");
+      yield* createProject(root, []);
+      const service = yield* ReadingPath.ReadingPathService;
+      const built = yield* service.readingChain({
+        projectId,
+        kind: "feature",
+        slices: [
+          {
+            title: "Plain folder",
+            steps: [
+              {
+                symbol: "x",
+                kind: "const",
+                service: path.basename(yield* fs.realPath(root)),
+                path: "src/main.ts",
+                line: 1,
+              },
+            ],
+          },
+        ],
+      });
+      const json = built.markdownBlock.slice("```reading-chain\n".length, -"\n```".length);
+      const parsed = parseReadingChain(json);
+      assert.isNotNull(parsed);
+      assert.isUndefined(parsed?.slices[0]?.steps[0]?.service);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("serves reading_chain over MCP for thread callers and rejects outside clients", () => {
+    const threadId = ThreadId.make("reading-chain-mcp-thread");
+    const mcpLayer = McpHttpServer.layerReadingChainToolkit.pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(
+        Layer.succeed(ThreadManagement.ThreadManagementService, {
+          getThreadShell: (id: ThreadId) =>
+            Effect.succeed(
+              id === threadId
+                ? {
+                    id: threadId,
+                    projectId,
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    deletedAt: null,
+                    archivedAt: null,
+                    activeRunId: null,
+                    providerInstanceId: ProviderInstanceId.make("antigravity"),
+                    pendingBackgroundTasks: [],
+                  }
+                : null,
+            ),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      ),
+      Layer.provideMerge(layer),
+    );
+    const threadScope: McpInvocationContext.McpInvocationScope = {
+      environmentId: EnvironmentId.make("reading-chain-env"),
+      requestNamespace: "reading-chain-session",
+      thread: {
+        threadId,
+        providerSessionId: "reading-chain-session",
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+      },
+      client: undefined,
+      issuedAt: 0,
+      capabilities: new Set(["orchestration"]),
+    };
+    const outsideClientScope: McpInvocationContext.McpInvocationScope = {
+      environmentId: EnvironmentId.make("reading-chain-env"),
+      requestNamespace: "client:outside",
+      thread: undefined,
+      client: { sessionId: "outside", label: "Outside", access: "read-only" },
+      issuedAt: 0,
+      capabilities: new Set(["orchestration"]),
+    };
+    const mcpClient = McpSchema.McpServerClient.of({
+      clientId: 1,
+      protocolVersion: "2025-06-18",
+      clientCapabilities: {},
+      clientInfo: { name: "reading-chain-test", version: "1" },
+      initializePayload: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "reading-chain-test", version: "1" },
+      },
+      getClient: Effect.die("unused"),
+    });
+    return Effect.gen(function* () {
+      yield* fixture();
+      const server = yield* McpServer.McpServer;
+      const validArgs = {
+        kind: "pr",
+        slices: [
+          {
+            label: "Slice 1",
+            title: "Updated caller",
+            steps: [{ symbol: "a", kind: "function", path: "a.ts", line: 3 }],
+          },
+        ],
+      };
+
+      const ok = yield* server
+        .callTool({ name: "reading_chain", arguments: validArgs })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        );
+      assert.isNotTrue(ok.isError);
+      const structured = ok.structuredContent as { readonly markdownBlock: string };
+      assert.isNotNull(
+        parseReadingChain(
+          structured.markdownBlock.slice("```reading-chain\n".length, -"\n```".length),
+        ),
+      );
+
+      const bad = yield* server
+        .callTool({
+          name: "reading_chain",
+          arguments: {
+            kind: "pr",
+            slices: [
+              {
+                title: "Bad line",
+                steps: [{ symbol: "a", kind: "function", path: "a.ts", line: 400 }],
+              },
+            ],
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        );
+      assert.isTrue(bad.isError);
+      assert.include(JSON.stringify(bad.content), "line 400 is out of range");
+
+      const refused = yield* Effect.flip(
+        server
+          .callTool({ name: "reading_chain", arguments: validArgs })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, outsideClientScope),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          ),
+      );
+      assert.isTrue(isMcpInvalidParams(refused));
+      assert.include(refused.message, "not found");
+    }).pipe(Effect.provide(mcpLayer));
+  });
 });

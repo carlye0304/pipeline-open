@@ -1975,6 +1975,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Build\nBuilding\nBuilt\na reading chain",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Building a reading chain",
+            completed: "Built a reading chain",
+            failed: "Failed to build a reading chain",
+            declined: "Declined to build a reading chain",
+            stopped: "Stopped building a reading chain",
+            other: "Building a reading chain",
+          },
+        )}`,
+    },
+  ],
+  [
     "Send\nSending\nSent\na message",
     {
       detail: ({ status }: { status: string }) =>

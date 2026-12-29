@@ -1857,6 +1857,34 @@ it.effect("tool_search for pull_request finds the tools that create and merge on
   }),
 );
 
+it.effect("tool_search finds reading_chain by name and description keywords", () =>
+  Effect.gen(function* () {
+    const exposure = McpToolExposure.make(
+      () => [
+        {
+          name: "reading_chain",
+          description:
+            "Validate a structured code reading chain (PR/branch review, feature walkthrough, or call-tree guide).",
+          inputSchema: { type: "object" },
+        },
+        {
+          name: "html_render",
+          description: "Show a finished HTML page.",
+          inputSchema: { type: "object" },
+        },
+      ],
+      () => Effect.void,
+    );
+    for (const query of ["reading_chain", "reading chain", "walkthrough", "call-tree"]) {
+      const found = yield* exposure.search("session", query, { mode: "deferred-proxy" });
+      expect(
+        found.tools.map((tool) => tool.name),
+        query,
+      ).toEqual(["reading_chain"]);
+    }
+  }),
+);
+
 // regression: #64624 Qwen Code's own tool_search answers for T3's and only finds listed tools.
 it("lists t3_submit_output to a proxying client before any search", () => {
   const exposure = McpToolExposure.make(

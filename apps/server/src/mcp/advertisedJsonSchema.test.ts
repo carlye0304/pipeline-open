@@ -5,6 +5,7 @@ import * as Tool from "effect/ai/Tool";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
+import { ReadingChainToolkit } from "./toolkits/readingChain/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 
@@ -147,5 +148,55 @@ it("advertises null for the nested model selection ids t3_thread_import accepts 
       model: { type: "string" },
     },
     required: ["model"],
+  });
+});
+
+it("advertises reading_chain with a flat $ref-free schema and accepts null optional fields", () => {
+  const tool = ReadingChainToolkit.tools.reading_chain;
+  const schema = advertisedJsonSchema(tool);
+  const serialized = JSON.stringify(schema);
+  expect(serialized).not.toContain("$defs");
+  expect(serialized).not.toContain("$ref");
+  expect(serialized).not.toContain('"type":"null"');
+
+  const decode = Schema.decodeUnknownSync(Schema.toCodecJson(tool.parametersSchema));
+  expect(
+    decode({
+      kind: "feature",
+      slices: [
+        {
+          label: null,
+          title: "Entry",
+          steps: [
+            {
+              symbol: "main",
+              kind: "function",
+              service: null,
+              path: "src/index.ts",
+              line: 1,
+              children: null,
+            },
+          ],
+        },
+      ],
+    }),
+  ).toEqual({
+    kind: "feature",
+    slices: [
+      {
+        label: null,
+        title: "Entry",
+        steps: [
+          {
+            symbol: "main",
+            kind: "function",
+            service: null,
+            path: "src/index.ts",
+            line: 1,
+            children: null,
+          },
+        ],
+      },
+    ],
   });
 });
