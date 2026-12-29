@@ -1,11 +1,18 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+
 import {
   holdWorktreeSetupSnapshot,
   worktreeSetupSettledTurn,
   type HeldWorktreeSetup,
-} from "@t3tools/client-runtime/worktree-setup";
-import type { ThreadFeedRow } from "./pending-thread-feed";
+} from "./worktreeSetup.ts";
+
+type WorktreeSetupFeedEntry =
+  | {
+      readonly type: "message";
+      readonly message: { readonly role: string; readonly createdAt: string };
+    }
+  | { readonly type: string };
 
 /** A subscription can close or replay an older value during the setup handoff. */
 export function resolveWorktreeSetupSnapshot(
@@ -46,11 +53,11 @@ export function worktreeSetupCardMode(
  * follow-up turn a handed-off setup settled in. -1 when the feed has no prompt yet.
  */
 export function resolveWorktreeSetupAnchorIndex(
-  feed: ReadonlyArray<ThreadFeedRow>,
+  feed: ReadonlyArray<WorktreeSetupFeedEntry>,
   handedOffSnapshot: WorktreeSetupSnapshot | null,
 ): number {
   const userEntries = feed.flatMap((entry, index) =>
-    entry.type === "message" && entry.message.role === "user"
+    entry.type === "message" && "message" in entry && entry.message.role === "user"
       ? [{ index, sentAt: entry.message.createdAt }]
       : [],
   );

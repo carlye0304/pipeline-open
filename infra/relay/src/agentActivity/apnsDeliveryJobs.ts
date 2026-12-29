@@ -192,7 +192,7 @@ export class ApnsDeliveryJobSignatureInvalid extends Schema.TaggedError<ApnsDeli
   }
 }
 
-export const ApnsDeliveryJobInvalid = Schema.Union([
+const ApnsDeliveryJobInvalid = Schema.Union([
   ApnsDeliveryJobQueuePayloadInvalid,
   ApnsDeliveryJobLiveActivityAggregateMissing,
   ApnsDeliveryJobLiveActivityNotificationUnexpected,

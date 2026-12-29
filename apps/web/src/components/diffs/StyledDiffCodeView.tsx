@@ -52,7 +52,7 @@ export function useLongLineNotes(lineKinds: Readonly<Record<string, string>> = {
   };
 }
 
-export type StyledDiffCodeViewOptions<LAnnotation> = Omit<
+type StyledDiffCodeViewOptions<LAnnotation> = Omit<
   NonNullable<CodeViewProps<LAnnotation, undefined>["options"]>,
   "unsafeCSS" | "itemMetrics" | "layout"
 >;

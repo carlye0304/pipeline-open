@@ -1,5 +1,3 @@
-// Copied from apps/mobile's features/diffs (nativeReviewDiffSurface.ts and nativeReviewDiffTypes.ts).
-
 export interface NativeReviewDiffSource {
   readonly oldContents: string;
   readonly newContents: string;

@@ -6,7 +6,7 @@ import {
   resolveMarkdownFontSizes,
   resolveMobileCodeSurface,
 } from "../../../../lib/appearancePreferences";
-import { getMobileTerminalTheme } from "../../../terminal/terminalTheme";
+import { getMobileTerminalTheme } from "@t3tools/shared/mobileTerminalTheme";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 export function AppearancePreviewSeparator() {

@@ -1,4 +1,4 @@
-import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
+import { resolveHighlightLanguage } from "@t3tools/client-runtime/highlight-language";
 import { highlightCode, type HighlightScheme } from "../../lib/highlights";
 import type { ReviewHighlightedToken } from "./reviewHighlightedToken.types";
 import type { ReviewRenderableLineRow } from "./reviewModel";

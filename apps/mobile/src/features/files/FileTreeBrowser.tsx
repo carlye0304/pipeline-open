@@ -18,7 +18,7 @@ import {
   flattenFileTree,
   type FileTreeNode,
   type VisibleFileTreeNode,
-} from "./fileTree";
+} from "@t3tools/shared/mobileFileTree";
 
 const fileTreeCache = new WeakMap<ReadonlyArray<ProjectEntry>, ReadonlyArray<FileTreeNode>>();
 const OPTIMISTIC_SELECTION_TIMEOUT_MS = 1_000;

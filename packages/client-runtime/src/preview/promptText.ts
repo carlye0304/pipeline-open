@@ -1,4 +1,4 @@
-import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
+import type { PreviewStreamControl } from "./serverBrowserStream.ts";
 
 type Dialog = PreviewStreamControl["dialog"];
 

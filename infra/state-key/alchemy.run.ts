@@ -6,7 +6,7 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 
 /** The KMS alias the relay and task-cache stacks pass to `AWS.stateEncryption`. */
-export const STATE_KEY_ALIAS = "alias/t3code-alchemy-state";
+const STATE_KEY_ALIAS = "alias/t3code-alchemy-state";
 
 const REPOSITORY = "pingdotgg/t3code";
 const GITHUB_OIDC_HOST = "token.actions.githubusercontent.com";

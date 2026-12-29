@@ -3,7 +3,7 @@ import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
 import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
-import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
+import { resolveWorktreeSetupSnapshot } from "@t3tools/client-runtime/mobile-worktree-setup-state";
 
 const threadId = ThreadId.make("setup-thread");
 const hold = (snapshot: WorktreeSetupSnapshot) => ({ snapshot, released: false });

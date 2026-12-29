@@ -1,16 +1,14 @@
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
-import * as HttpEffect from "effect/http/HttpEffect";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import { annotateEnvironmentRequest, requireEnvironmentScope } from "../auth/http.ts";
+import {
+  annotateEnvironmentRequest,
+  appendNoStoreHeader,
+  requireEnvironmentScope,
+} from "../auth/http.ts";
 import * as Bws from "./BwsBlindProxy.ts";
-
-const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
-  Effect.succeed(HttpServerResponse.setHeader(response, "cache-control", "no-store")),
-);
 
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
@@ -23,7 +21,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.bws.keys")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthProvidersManageScope);
-          yield* noStore;
+          yield* appendNoStoreHeader;
           return yield* bws.list(args.query);
         }),
       )
@@ -32,7 +30,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.bws.verify")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthProvidersManageScope);
-          yield* noStore;
+          yield* appendNoStoreHeader;
           return yield* bws.verify(args.payload);
         }),
       );

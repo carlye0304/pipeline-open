@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 
-import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
+import { resolveHighlightLanguage } from "@t3tools/client-runtime/highlight-language";
 import { highlightCode, type HighlightedLines, type HighlightScheme } from "../../lib/highlights";
 
 const SOURCE_HIGHLIGHT_IDLE_TTL_MS = 5 * 60_000;

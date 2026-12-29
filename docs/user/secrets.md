@@ -1,30 +1,37 @@
 # Secrets
 
-Keep credentials in 1Password instead of storing raw values in T3 Code, and let agents request one-off secrets in a private card instead of chat history.
-
-> Note: **Settings → Secrets** is in preview and may not appear in every build. In-thread secret request cards from agents work everywhere.
+Keep credentials in 1Password or Bitwarden Secrets Manager instead of storing raw values in Pipeline, and let agents request one-off secrets in a private card instead of chat history.
 
 ## Connect 1Password
 
-Install and sign in to the [1Password CLI](https://developer.1password.com/docs/cli/) (`op`) on the **T3 Code server machine**. On headless or remote servers, use a [1Password service account](./secrets-1password-service-account.md) or [1Password Connect](./secrets-1password-connect.md) so `op` doesn't wait for desktop approval.
+Install and sign in to the [1Password CLI](https://developer.1password.com/docs/cli/) (`op`) on the **Pipeline server machine**. On headless or remote servers, use a [1Password service account](./secrets-1password-service-account.md) or [1Password Connect](./secrets-1password-connect.md) so `op` doesn't wait for desktop approval.
 
 1. Open **Settings → Secrets → Add provider** (configured per environment).
 2. Enter a name and the 1Password account shorthand, sign-in address (without `https://`), or ID from `op account list`.
 
+## Connect Bitwarden Secrets Manager (BWS)
+
+Pipeline includes a blind-proxy integration for [Bitwarden Secrets Manager](https://bitwarden.com/help/secrets-manager-cli/) (`bws`) so key metadata is searchable without exposing secret plaintext to clients or prompts:
+
+1. Install the `bws` CLI on the Pipeline server and set `BWS_ACCESS_TOKEN` in the server process environment for a machine account scoped to the target project.
+2. Open **Settings → Secrets → Add provider** and choose **Bitwarden Secrets Manager (BWS)** (optionally setting the project UUID and CLI path).
+3. In secret settings, **Add a secret**, or in-thread secret requests, search keys and notes to attach a `bws://KEY_NAME` reference. If a key is missing, create it in Bitwarden and choose **Verify in BWS**.
+4. For server-side authenticated HTTP calls from full-access local agents (`bws_list_secret_keys` and `bws_http_request`), configure `PIPELINE_BWS_ALLOWED_ORIGINS` as a comma-separated list of exact trusted HTTPS origins and use `{{SECRET:KEY_NAME}}` placeholders; Pipeline substitutes and masks resolved values server-side.
+
 ## Use secret references
 
-Credential fields in Settings (provider env vars, source control tokens, usage keys, device host tokens) include a source picker: choose **Value** for a literal value or select your 1Password provider and paste a reference like `op://vault/item/field`.
+Credential fields in Settings (provider env vars, source control tokens, usage keys, device host tokens) include a source picker: choose **Value** for a literal value, select your 1Password provider for `op://vault/item/field` references, or select Bitwarden Secrets Manager for `bws://KEY_NAME` references.
 
 - Click the check button to verify a reference immediately.
-- T3 Code reads secrets on demand (e.g. when starting a provider). If 1Password is locked, unlock it on the server and click **Refresh** in **Settings → Providers**.
-- Removing a secret provider clears fields referencing it in T3 Code without touching 1Password.
+- Pipeline reads secrets on demand (e.g. when starting a provider). If 1Password is locked, unlock it on the server and click **Refresh** in **Settings → Providers**.
+- Removing a secret provider clears fields referencing it in Pipeline without touching 1Password or Bitwarden.
 
 ## When an agent asks for a secret
 
-When an agent calls `request_secret`, T3 Code displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
+When an agent calls `request_secret`, Pipeline displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
 
-- Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
-- Values never appear in conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
+- Enter a value (or pick a 1Password / Bitwarden reference if configured and permitted) and click **Save securely**, or **Decline**.
+- Values never appear in conversation history. For built-in tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
 
 ## When you paste API keys
 

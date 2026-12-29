@@ -314,7 +314,22 @@
     "./composer-editor/inline-context-references": "./src/composerEditor/inlineContextReferences.ts",
     "./composer-editor/selection": "./src/composerEditor/selection.ts",
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
-    "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts"
+    "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
+    "./highlight-language": "./src/highlightLanguage.ts",
+    "./mobile-command-palette": "./src/mobileCommandPalette.ts",
+    "./mobile-terminal-output-writer": "./src/mobileTerminalOutputWriter.ts",
+    "./preview/stream-document": "./src/preview/streamDocument.ts",
+    "./preview/prompt-text": "./src/preview/promptText.ts",
+    "./device/stream-document": "./src/device/streamDocument.ts",
+    "./mobile-worktree-setup-state": "./src/mobileWorktreeSetupState.ts",
+    "./native-review-diff-types": "./src/nativeReviewDiffTypes.ts",
+    "./native-review-diff-highlighter": "./src/nativeReviewDiffHighlighter.ts",
+    "./mobile-review-model": "./src/mobileReviewModel.ts",
+    "./native-review-diff-adapter": "./src/nativeReviewDiffAdapter.ts",
+    "./pull-request-diff-pages": "./src/pullRequestDiffPages.ts",
+    "./pull-request-diff-comments": "./src/pullRequestDiffComments.ts",
+    "./mobile-prompt-link-model": "./src/mobilePromptLinkModel.ts",
+    "./mobile-thread-agents-presentation": "./src/mobileThreadAgentsPresentation.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

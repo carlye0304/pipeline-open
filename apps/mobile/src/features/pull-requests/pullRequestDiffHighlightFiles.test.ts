@@ -5,7 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { highlightNativeReviewDiffVisibleRows } from "../diffs/nativeReviewDiffHighlighter";
-import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
+import type { NativeReviewDiffFile } from "@t3tools/client-runtime/native-review-diff-types";
 import type { ReviewParsedDiff, ReviewRenderableFile } from "../review/reviewModel";
 import { combinePullRequestDiffPages } from "./pullRequestDiffPages";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";

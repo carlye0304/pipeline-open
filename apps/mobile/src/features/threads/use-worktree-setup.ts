@@ -6,7 +6,7 @@ import {
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { vcsEnvironment } from "../../state/vcs";
-import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
+import { resolveWorktreeSetupSnapshot } from "@t3tools/client-runtime/mobile-worktree-setup-state";
 
 export function useWorktreeSetup(input: {
   environmentId: EnvironmentId | null;

@@ -2,7 +2,7 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { FeishuInbound } from "@t3tools/contracts/pipelineFeishuProtocol";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { crystalBody } from "@t3tools/shared/crystalChecklist";
-import { replaceReferenceTokens } from "@t3tools/shared/pipelineReferences";
+import { cjkBigrams, replaceReferenceTokens } from "@t3tools/shared/pipelineReferences";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -83,11 +83,6 @@ const sourceFile =
 const sensitiveLine =
   /(?:\b(?:api[_-]?key|secret|password|token|authorization)\b\s*[:=]|-----BEGIN .*PRIVATE KEY-----|https?:\/\/[^\s/@]+:[^\s/@]+@|\b(?:sk-(?:proj-)?[\w-]{16,}|gh[pousr]_[a-z0-9]{20,}|AKIA[A-Z0-9]{16})\b)/i;
 
-function bigramTerms(word: string) {
-  const characters = Array.from(word);
-  return characters.slice(1).map((character, index) => characters[index] + character);
-}
-
 function terms(question: string) {
   const pieces =
     question
@@ -96,7 +91,7 @@ function terms(question: string) {
       .toLowerCase()
       .match(/\p{Script=Han}+|[\p{L}\p{N}]{3,}/gu) ?? [];
   const words = pieces.flatMap((piece) =>
-    /^\p{Script=Han}{3,}$/u.test(piece) ? bigramTerms(piece) : [piece],
+    /^\p{Script=Han}{3,}$/u.test(piece) ? cjkBigrams(piece) : [piece],
   );
   return [...new Set(words.filter((word) => !common.has(word)))].slice(0, 32);
 }

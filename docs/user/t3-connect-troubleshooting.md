@@ -49,9 +49,9 @@ The host's Pipeline Connect address failed DNS, TLS, connection, or timed out.
 
 ## This device can't reach Pipeline Connect
 
-If the app says **T3 Connect did not answer in time**, T3 Connect itself may be slow. Wait a few minutes while T3 Code retries.
+If the app says **Pipeline Connect did not answer in time**, Pipeline Connect itself may be slow. Wait a few minutes while Pipeline retries.
 
-If it keeps failing, or the app says **This device can't reach T3 Connect**, check the client device's network:
+If it keeps failing, or the app says **This device can't reach Pipeline Connect**, check the client device's network:
 
 1. Check for captive portals or dead Wi-Fi.
 2. Temporarily disable VPNs, firewalls, ad blockers, or DNS filters (on iPhone, test turning off Wi-Fi **Connectivity Assist**).
@@ -64,7 +64,7 @@ If it keeps failing, or the app says **This device can't reach T3 Connect**, che
 - **Link not yet applied**: Restart Pipeline on the host (`pipeline service restart` or restart desktop app).
 - **Expired session**: Sign out of Pipeline Connect and sign back in.
 - **Waiting for device approval**: Approve the displayed code from an existing device or run `pipeline auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
-- **Machine limit reached**: Deregister an unused host or [link a paid Pipeline Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
+- **Machine limit reached**: Deregister an unused host or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
 
 ## The clock is off
 
@@ -78,7 +78,7 @@ Update Pipeline on the host machine ([Updating Pipeline](./updating.md)).
 
 | Error                                            | Fix                                                                                                                           |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host or link a paid Pipeline Chat account, then restart the host.                                        |
+| `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host or link a paid T3 Chat account, then restart the host.                                              |
 | `auth_invalid` / `invalid_bearer`                | Run `pipeline connect login` (or `pipeline connect logout && pipeline connect`), then restart the server.                     |
 | Expired or invalid link proof                    | Sync system clock, update Pipeline, and restart.                                                                              |
 | HTTP 403 (unrecognized)                          | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |

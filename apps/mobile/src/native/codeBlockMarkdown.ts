@@ -1,4 +1,4 @@
-import { resolveHighlightLanguage } from "../lib/highlightLanguage";
+import { resolveHighlightLanguage } from "@t3tools/client-runtime/highlight-language";
 
 // Fences enriched-markdown colours itself: cpp/highlight/CodeBlockLanguages.cpp entries with a default grammar.
 const NATIVE_HIGHLIGHT_FENCES = new Set([

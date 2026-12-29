@@ -31,13 +31,16 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as Links from "../references/links.ts";
 import { makeStore } from "./store.ts";
 
-type Failure =
+type PrepareFailure =
   | PipelineFeishuInvalid
   | PipelineFeishuMissing
-  | PipelineKnowledgeInvalid
   | Projects.ProjectStoreV2Error
   | SqlError.SqlError
-  | Schema.SchemaError
+  | Schema.SchemaError;
+
+type StartFailure =
+  | PrepareFailure
+  | PipelineKnowledgeInvalid
   | ServerSettingsError
   | ThreadLaunch.ThreadLaunchError
   | ThreadManagement.ThreadManagementProviderInstanceDisabledError;
@@ -45,8 +48,10 @@ type Failure =
 export class FeishuThreads extends Context.Service<
   FeishuThreads,
   {
-    readonly prepareThread: (id: string) => Effect.Effect<PipelineFeishuPreparedThread, Failure>;
-    readonly startThread: (id: string) => Effect.Effect<PipelineFeishuPreparedThread, Failure>;
+    readonly prepareThread: (
+      id: string,
+    ) => Effect.Effect<PipelineFeishuPreparedThread, PrepareFailure>;
+    readonly startThread: (id: string) => Effect.Effect<PipelineFeishuPreparedThread, StartFailure>;
   }
 >()("t3/pipeline/feishu/threads/FeishuThreads") {}
 

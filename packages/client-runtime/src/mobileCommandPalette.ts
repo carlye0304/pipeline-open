@@ -1,5 +1,3 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { insertLead } from "@t3tools/client-runtime/state/thread-search";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
@@ -14,6 +12,9 @@ import {
   type SearchTermsMatch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+
+import type { EnvironmentProject } from "./state/shell.ts";
+import { insertLead } from "./state/threadSearch.ts";
 
 export interface CommandPaletteItem {
   readonly key: string;
@@ -50,6 +51,7 @@ export function filterCommandPaletteItems(
   items: ReadonlyArray<CommandPaletteItem>,
   query: string,
   messageMatchKeys: ReadonlyArray<string>,
+  // oxlint-disable-next-line effecttsgo/global-date -- Synchronous search ranking runs outside an Effect runtime.
   now = Date.now(),
   currentMessageMatches?: ReadonlyMap<string, { readonly quality?: number | undefined }>,
   /** The key of the message match that leads; see `leadFor`. */
@@ -142,6 +144,6 @@ export function filterCommandPaletteItems(
   ];
 }
 
-export function nextPaletteIndex(index: number, direction: -1 | 1, count: number) {
+export function nextPaletteIndex(index: number, direction: -1 | 1, count: number): number {
   return count === 0 ? 0 : (index + direction + count) % count;
 }

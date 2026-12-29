@@ -49,7 +49,7 @@ vi.mock("../../lib/typography", () => ({ MOBILE_TYPOGRAPHY: { label: { fontSize:
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark", themeId: "default" }),
 }));
-vi.mock("./terminalTheme", () => ({
+vi.mock("@t3tools/shared/mobileTerminalTheme", () => ({
   buildGhosttyThemeConfig: () => "theme",
   getMobileTerminalTheme: () => ({}),
 }));

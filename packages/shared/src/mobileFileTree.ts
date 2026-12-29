@@ -1,4 +1,4 @@
-import type { ProjectEntry } from "@t3tools/contracts/project";
+import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts/project";
 
 export interface FileTreeNode {
   readonly path: string;
@@ -21,29 +21,6 @@ interface MutableFileTreeNode {
   children: Map<string, MutableFileTreeNode>;
 }
 
-function createMutableNode(
-  path: string,
-  name: string,
-  kind: ProjectEntry["kind"],
-): MutableFileTreeNode {
-  return {
-    path,
-    name,
-    kind,
-    children: new Map(),
-  };
-}
-
-function freezeNode(node: MutableFileTreeNode): FileTreeNode {
-  return {
-    path: node.path,
-    name: node.name,
-    kind: node.kind,
-    ...(node.ignored ? { ignored: true } : {}),
-    children: [...node.children.values()].sort(compareNodes).map(freezeNode),
-  };
-}
-
 const fileNameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 function compareNodes(
@@ -56,28 +33,35 @@ function compareNodes(
   return fileNameCollator.compare(left.name, right.name);
 }
 
+function freezeNode(node: MutableFileTreeNode): FileTreeNode {
+  return {
+    path: node.path,
+    name: node.name,
+    kind: node.kind,
+    ...(node.ignored ? { ignored: true } : {}),
+    children: [...node.children.values()].sort(compareNodes).map(freezeNode),
+  };
+}
+
+/** Builds a sorted hierarchical tree from flat workspace entries. */
 export function buildFileTree(entries: ReadonlyArray<ProjectEntry>): ReadonlyArray<FileTreeNode> {
-  const root = createMutableNode("", "", "directory");
+  const root: MutableFileTreeNode = { path: "", name: "", kind: "directory", children: new Map() };
 
   for (const entry of entries) {
     const parts = entry.path.split("/").filter(Boolean);
-    if (parts.length === 0) {
-      continue;
-    }
+    if (parts.length === 0) continue;
 
     let current = root;
     for (let index = 0; index < parts.length; index += 1) {
       const part = parts[index];
-      if (!part) {
-        continue;
-      }
+      if (!part) continue;
 
       const path = parts.slice(0, index + 1).join("/");
       const isLeaf = index === parts.length - 1;
       const kind = isLeaf ? entry.kind : "directory";
       let child = current.children.get(part);
       if (!child) {
-        child = createMutableNode(path, part, kind);
+        child = { path, name: part, kind, children: new Map() };
         current.children.set(part, child);
       } else if (isLeaf) {
         child.kind = entry.kind;
@@ -120,10 +104,10 @@ function flattenNode(
   return matches || descendantMatches;
 }
 
+/** Flattens expanded (or search-matched) nodes in depth-first display order. */
 export function flattenFileTree(input: {
   readonly nodes: ReadonlyArray<FileTreeNode>;
   readonly expanded: ReadonlySet<string>;
-  // Null restores normal directory expansion; an empty set is a search with no results.
   readonly searchResultPaths?: ReadonlySet<string> | null;
 }): ReadonlyArray<VisibleFileTreeNode> {
   const output: VisibleFileTreeNode[] = [];
@@ -131,4 +115,38 @@ export function flattenFileTree(input: {
     flattenNode(output, node, 0, input.expanded, input.searchResultPaths ?? null);
   }
   return output;
+}
+
+/** Returns every ancestor directory path leading to `relativePath` (excluding the leaf itself). */
+export function ancestorDirectories(
+  relativePath: string | null | undefined,
+): ReadonlyArray<string> {
+  if (!relativePath) return [];
+  const parts = relativePath.split("/").filter(Boolean);
+  const ancestors: string[] = [];
+  for (let index = 1; index < parts.length; index += 1) {
+    ancestors.push(parts.slice(0, index).join("/"));
+  }
+  return ancestors;
+}
+
+/**
+ * Paths under `directory` whose branch a fresh listing of `directory` no longer shows as a folder.
+ * buildFileTree infers parents from child paths, so a removed folder must lose its whole branch.
+ */
+export function removedDirectoryBranches(
+  paths: Iterable<string>,
+  directory: string,
+  listing: ProjectListEntriesResult,
+): ReadonlySet<string> {
+  const prefix = directory === "" ? "" : `${directory}/`;
+  const children = new Map(listing.entries.map((entry) => [entry.path, entry.kind]));
+  const removed = new Set<string>();
+  for (const path of paths) {
+    if (!path.startsWith(prefix)) continue;
+    const end = path.indexOf("/", prefix.length);
+    const kind = children.get(end === -1 ? path : path.slice(0, end));
+    if (kind === "file" || (kind === undefined && !listing.truncated)) removed.add(path);
+  }
+  return removed;
 }

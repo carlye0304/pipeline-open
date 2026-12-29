@@ -10,7 +10,10 @@ import {
   highlightNativeReviewDiffVisibleRows,
   type NativeReviewDiffHighlightChunk,
 } from "./nativeReviewDiffHighlighter.ts";
-import type { NativeReviewDiffFile, NativeReviewDiffRow } from "./nativeReviewDiffTypes.ts";
+import type {
+  NativeReviewDiffFile,
+  NativeReviewDiffRow,
+} from "@t3tools/client-runtime/native-review-diff-types";
 
 import {
   createReviewDiffHighlightScheduler,

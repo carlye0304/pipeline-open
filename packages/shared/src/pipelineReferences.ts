@@ -128,10 +128,6 @@ export function readableReferenceText(text: string) {
     .replace(/\bturn:[\w%-]+/g, "turn");
 }
 
-export function extractReferenceUris(text: string): string[] {
-  return [...new Set(extractReferences(text).map(({ ref }) => ref.uri))];
-}
-
 export function replaceReferenceTokens(
   text: string,
   render: (token: InlineReference) => string = ({ label }) => `@${label}`,

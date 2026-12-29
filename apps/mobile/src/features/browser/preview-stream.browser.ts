@@ -9,7 +9,10 @@ import {
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 
-import type { PreviewStreamConfiguration, PreviewStreamMessage } from "./preview-stream-document";
+import type {
+  PreviewStreamConfiguration,
+  PreviewStreamMessage,
+} from "@t3tools/client-runtime/preview/stream-document";
 
 declare global {
   interface Window {

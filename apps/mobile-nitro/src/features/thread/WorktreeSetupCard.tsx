@@ -29,7 +29,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
+import {
+  resolveWorktreeSetupSnapshot,
+  worktreeSetupCardMode,
+} from "@t3tools/client-runtime/mobile-worktree-setup-state";
 
 export interface WorktreeSetupCardProps {
   readonly environmentId: EnvironmentId;

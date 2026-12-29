@@ -40,7 +40,7 @@ import {
   flattenFileTree,
   removedDirectoryBranches,
   type FileTreeNode,
-} from "./fileTree.logic.ts";
+} from "@t3tools/shared/mobileFileTree";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 
 const SEARCH_LIMIT = 200;

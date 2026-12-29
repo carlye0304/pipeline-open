@@ -2,7 +2,6 @@ import {
   PipelineKnowledgeConflict,
   PipelineKnowledgeInvalid,
   PipelineKnowledgeMissing,
-  type PipelineSnippet,
   type ScratchCapture,
   type ScratchItem,
   type ScratchPromote,
@@ -34,7 +33,12 @@ type Failure =
   | PipelineKnowledgeMissing
   | PipelineKnowledgeConflict;
 type ScratchRow = Omit<ScratchItem, "uri" | "isCited" | "status"> & { readonly isCited: number };
-type SnippetRow = Omit<typeof PipelineSnippet.Type, "uri">;
+interface SavedSnippetRow {
+  readonly id: string;
+  readonly threadId: string | null;
+  readonly messageId: string | null;
+  readonly title: string;
+}
 
 export class ScratchReferences extends Context.Service<
   ScratchReferences,
@@ -154,9 +158,8 @@ const make = Effect.gen(function* () {
           return { id: input.id };
         }
         const [saved] = input.id
-          ? yield* sql<SnippetRow>`
-        SELECT id, thread_id AS threadId, message_id AS messageId, title, text,
-               created_at AS createdAt, updated_at AS updatedAt
+          ? yield* sql<SavedSnippetRow>`
+        SELECT id, thread_id AS threadId, message_id AS messageId, title
         FROM pipeline_snippets WHERE id = ${input.id}
       `
           : [];

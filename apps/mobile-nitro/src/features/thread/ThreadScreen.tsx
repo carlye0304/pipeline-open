@@ -230,7 +230,7 @@ import {
   type WorktreeSetupCardProps,
   worktreeSetupHandedOff,
 } from "./WorktreeSetupCard.tsx";
-import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
+import { resolveWorktreeSetupAnchorIndex } from "@t3tools/client-runtime/mobile-worktree-setup-state";
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding

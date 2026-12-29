@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { filterCommandPaletteItems, type CommandPaletteItem } from "./commandPaletteItems.ts";
+import {
+  filterCommandPaletteItems,
+  type CommandPaletteItem,
+} from "@t3tools/client-runtime/mobile-command-palette";
 import {
   dispatchHardwareKeyboardCommand,
   nextEnvironmentId,

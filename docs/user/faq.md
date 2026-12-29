@@ -23,11 +23,11 @@ Nothing. You pay your own model/agent providers. Pipeline Connect is free for up
 
 ## Can I fork or redistribute Pipeline?
 
-Yes, for the source code. The [MIT License](https://github.com/pingdotgg/t3code/blob/main/LICENSE) covers source code only—not Pipeline's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with Pipeline See [TRADEMARK.md](https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md).
+Yes, for the source code. The [MIT License](https://github.com/pingdotgg/t3code/blob/main/LICENSE) covers source code only—not T3 Code's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with T3 Tools, Inc. See [TRADEMARK.md](https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md).
 
 ## Can I connect more than 3 machines with Pipeline Connect?
 
-Yes. Link a paid Pipeline Chat account from your account menu → **Pipeline Chat → Link Pipeline Chat**: Pipeline Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with Pipeline Chat](./remote-access.md#more-machines-with-t3-chat).
+Yes. Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat**: T3 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with T3 Chat](./remote-access.md#more-machines-with-t3-chat).
 
 ## Why is my Claude 5-hour limit draining so fast?
 

@@ -2,20 +2,15 @@ import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { ReadingPathUnavailable } from "@t3tools/contracts/pipelineReadingPath";
 import * as Effect from "effect/Effect";
-import * as HttpEffect from "effect/http/HttpEffect";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import {
   annotateEnvironmentRequest,
+  appendNoStoreHeader,
   failEnvironmentInternal,
   requireEnvironmentScope,
 } from "../../auth/http.ts";
 import * as ReadingPath from "./service.ts";
-
-const noStore = HttpEffect.appendPreResponseHandler((_request, response) =>
-  Effect.succeed(HttpServerResponse.setHeader(response, "cache-control", "no-store")),
-);
 
 const handle = Effect.fn("readingPath.handle")(function* <A>(
   endpoint: string,
@@ -23,7 +18,7 @@ const handle = Effect.fn("readingPath.handle")(function* <A>(
 ) {
   yield* annotateEnvironmentRequest(endpoint);
   yield* requireEnvironmentScope(AuthFilesystemReadScope);
-  yield* noStore;
+  yield* appendNoStoreHeader;
   return yield* request.pipe(
     Effect.catchTags({
       SqlError: (cause) => failEnvironmentInternal("internal_error", cause),

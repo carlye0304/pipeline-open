@@ -27,11 +27,11 @@ See [Install Pipeline](./install.md#command-line) for installation (`curl -fsSL 
 
 ## Threads, projects, and workflows
 
-| Command             | Description                                                                                                                                                                                                                                                 |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pipeline thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `settle`, `unsettle`, `list`; supports `--wait`, `--json`, `--worktree`, `--local`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread). |
-| `pipeline project`  | Manage projects on the host (e.g. `pipeline project add <path> --track <folder>`).                                                                                                                                                                          |
-| `pipeline workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                                                      |
+| Command             | Description                                                                                                                                                                                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pipeline thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `settle`, `unsettle`, `list`; supports `--wait`, `--json`, `--worktree`, `--local`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-pipeline-thread). |
+| `pipeline project`  | Manage projects on the host (e.g. `pipeline project add <path> --track <folder>`).                                                                                                                                                                                |
+| `pipeline workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                                                            |
 
 ## Environments, auth, themes, and policy
 
@@ -46,6 +46,8 @@ See [Install Pipeline](./install.md#command-line) for installation (`curl -fsSL 
 
 | Command                  | Description                                                                                                |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `pipeline mcp url`       | Print the host's MCP endpoint URL for [outside agents](./outside-agents.md).                               |
+| `pipeline usage`         | Inspect subscription quotas, token usage, and costs (`limits`, `tokens`, `cost`). See [Usage](./usage.md). |
 | `pipeline doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
 | `pipeline browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
 | `pipeline browser open`  | Open a URL in the thread's built-in browser or the default browser; Linux terminals use it as `BROWSER`.   |

@@ -33,8 +33,6 @@
       // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
-        // These fixture scripts are injected into a browser page by path.
-        "fixtures/*/*.js",
         "capture-pipeline-showcase.ts",
         "generate-mobile-wrapped.ts",
         "knip-schemas.ts",
@@ -123,7 +121,6 @@
         "src/components/wrapped/mobileWrappedEntry.tsx!",
         "src/components/wrapped/mobileWrappedUtilsShim.ts!",
         "scripts/warm-dep-cache.ts",
-        "test/fixtures/**/*.mjs",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still

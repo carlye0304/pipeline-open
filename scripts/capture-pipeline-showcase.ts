@@ -703,7 +703,7 @@ const capture = Effect.fn("showcase.capture")(function* (outputDir: string) {
     await editor.press("Escape");
     await editor.press("ControlOrMeta+a");
     await editor.press("Backspace");
-    await addPanel(page, "Diff");
+    await addPanel(page, "Code");
     await page.getByRole("button", { name: "Maximize panel", exact: true }).first().click();
     const review = page.locator('[data-diff-workbench][data-service="miniapp-client"]');
     await review.locator('[data-tree-path="src/checkout.ts"]').click();

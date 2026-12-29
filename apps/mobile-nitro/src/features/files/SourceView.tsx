@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 
-import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
+import { resolveHighlightLanguage } from "@t3tools/client-runtime/highlight-language";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
-import type { NativeReviewDiffRow } from "../review/nativeReviewDiffTypes.ts";
+import type { NativeReviewDiffRow } from "@t3tools/client-runtime/native-review-diff-types";
 import type { ReviewRenderableLineRow } from "../review/reviewModel.ts";
 import { ReviewDiffView } from "../review/ReviewDiffView.tsx";
 

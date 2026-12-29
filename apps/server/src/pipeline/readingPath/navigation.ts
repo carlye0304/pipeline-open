@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ReadingPathSourceError } from "./gitSource.ts";
 
-export type NavigationInput = typeof Api.InspectRequest.Type | typeof Api.SearchRequest.Type;
+type NavigationInput = typeof Api.InspectRequest.Type | typeof Api.SearchRequest.Type;
 export interface NavigationMessage {
   id: number;
   input: NavigationInput;

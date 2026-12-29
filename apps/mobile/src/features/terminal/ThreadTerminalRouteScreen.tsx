@@ -73,7 +73,7 @@ import { useSelectedThreadWorktreePath } from "../../state/use-thread-detail";
 import { EnvironmentConnectionNotice } from "../connection/EnvironmentConnectionNotice";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { TerminalSurface, type TerminalSurfaceHandle } from "./NativeTerminalSurface";
-import { getMobileTerminalTheme } from "./terminalTheme";
+import { getMobileTerminalTheme } from "@t3tools/shared/mobileTerminalTheme";
 import { useTerminalExitNavigation } from "./useTerminalExitNavigation";
 import {
   useInitialTerminalLaunchLocation,
@@ -89,7 +89,10 @@ import {
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
 } from "./terminalMenu";
-import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState";
+import {
+  cacheTerminalGridSize,
+  getCachedTerminalGridSize,
+} from "@t3tools/shared/mobileTerminalUiState";
 import { getKeyboardShowEpoch, subscribeKeyboardShowing } from "./terminalKeyboardShowing";
 
 function TerminalHeader(props: {

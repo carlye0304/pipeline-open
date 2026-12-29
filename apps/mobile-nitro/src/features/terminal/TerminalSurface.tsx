@@ -3,8 +3,8 @@ import { T3TerminalView } from "app-t3terminal";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
-import { createTerminalOutputWriter } from "./terminalOutputWriter.ts";
-import { buildGhosttyThemeConfig, type TerminalTheme } from "./terminalTheme.ts";
+import { createTerminalOutputWriter } from "@t3tools/client-runtime/mobile-terminal-output-writer";
+import { buildGhosttyThemeConfig, type TerminalTheme } from "@t3tools/shared/mobileTerminalTheme";
 
 interface NativeProps extends SharedViewProps {
   terminalKey?: string;

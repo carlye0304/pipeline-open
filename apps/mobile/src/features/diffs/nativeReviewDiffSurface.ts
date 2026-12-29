@@ -26,66 +26,19 @@ interface ExpoGlobalWithViewConfig {
   };
 }
 
-export interface NativeReviewDiffRow {
-  readonly kind: "file" | "hunk" | "line" | "notice" | "comment";
-  readonly id: string;
-  readonly fileId?: string;
-  readonly filePath?: string;
-  readonly previousPath?: string | null;
-  readonly changeType?:
-    | "modified"
-    | "new"
-    | "deleted"
-    | "renamed"
-    | "rename-pure"
-    | "rename-changed";
-  readonly additions?: number;
-  readonly deletions?: number;
-  readonly text?: string;
-  readonly content?: string;
-  readonly change?: "context" | "add" | "delete";
-  readonly oldLineNumber?: number | null;
-  readonly newLineNumber?: number | null;
-  readonly wordDiffRanges?: ReadonlyArray<NativeReviewDiffWordDiffRange>;
-  readonly commentText?: string;
-  readonly commentRangeLabel?: string;
-  readonly commentSectionTitle?: string;
-  /** A notice drawn in the warning colors. */
-  readonly tone?: "warning";
-  /** A notice that reports taps through `onPressNotice`. */
-  readonly actionable?: boolean;
-  /** Where a cut line's note starts in `content`. */
-  readonly noteStart?: number;
-}
+import type {
+  NativeReviewDiffRow,
+  NativeReviewDiffTheme,
+  NativeReviewDiffToken,
+  NativeReviewDiffWordDiffRange,
+} from "@t3tools/client-runtime/native-review-diff-types";
 
-export interface NativeReviewDiffWordDiffRange {
-  readonly start: number;
-  readonly end: number;
-}
-
-export interface NativeReviewDiffToken {
-  readonly content: string;
-  readonly color: string | null;
-  readonly fontStyle: number | null;
-}
-
-export interface NativeReviewDiffTheme {
-  readonly background: string;
-  readonly text: string;
-  readonly mutedText: string;
-  readonly headerBackground: string;
-  readonly border: string;
-  readonly hunkBackground: string;
-  readonly hunkText: string;
-  readonly addBackground: string;
-  readonly deleteBackground: string;
-  readonly addBar: string;
-  readonly deleteBar: string;
-  readonly addText: string;
-  readonly deleteText: string;
-  readonly warningText: string;
-  readonly warningBackground: string;
-}
+export type {
+  NativeReviewDiffRow,
+  NativeReviewDiffTheme,
+  NativeReviewDiffToken,
+  NativeReviewDiffWordDiffRange,
+};
 
 export interface NativeReviewDiffStyle {
   readonly rowHeight?: number;

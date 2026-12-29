@@ -498,9 +498,6 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                     if (showDiff) return setPreview(false);
                     const first = item.diffStr?.match(/^@@ -\d+(?:,\d+)? \+(\d+)/m)?.[1];
                     const opened = props.onOpenToolDiff?.({
-                      threadId: props.projectedItem.sourceThreadId,
-                      itemId: props.projectedItem.sourceItemId,
-                      revision: turnItemDetailRevision(item),
                       filePath: filePath ?? null,
                       line: first ? Number(first) : undefined,
                     });

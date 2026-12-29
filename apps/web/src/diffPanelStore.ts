@@ -1,5 +1,4 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -7,9 +6,6 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
 
 export interface ToolCallDiffTarget {
-  readonly threadId: ThreadId;
-  readonly itemId: TurnItemId;
-  readonly revision: string;
   readonly filePath?: string | null;
   readonly line?: number | undefined;
 }
@@ -27,7 +23,6 @@ interface DiffPanelStoreState {
   selectGitScope: (ref: ScopedThreadRef, scope: "branch") => void;
   /** Records the checkout the commit came from; null is the thread's folder. */
   selectCommit: (ref: ScopedThreadRef, sha: string, repositoryPath: string | null) => void;
-  selectGitRepository: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
 
@@ -83,14 +78,6 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             ),
           };
         }),
-      selectGitRepository: (ref, repositoryPath) =>
-        set((state) => ({
-          gitRepositoryPathByThreadKey: withGitRepositoryPath(
-            state.gitRepositoryPathByThreadKey,
-            scopedThreadKey(ref),
-            repositoryPath,
-          ),
-        })),
       removeThread: (ref) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
