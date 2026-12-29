@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -54,6 +54,687 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+const POOL_STOP_WORDS = new Set([
+  "a",
+  "all",
+  "allowance",
+  "allowances",
+  "an",
+  "and",
+  "api",
+  "budget",
+  "budgets",
+  "console",
+  "credit",
+  "credits",
+  "current",
+  "day",
+  "days",
+  "extra",
+  "five",
+  "for",
+  "hour",
+  "hours",
+  "in",
+  "individual",
+  "limit",
+  "limits",
+  "model",
+  "models",
+  "month",
+  "monthly",
+  "of",
+  "on",
+  "or",
+  "other",
+  "overall",
+  "party",
+  "plan",
+  "pool",
+  "quota",
+  "quotas",
+  "remaining",
+  "rolling",
+  "session",
+  "seven",
+  "shared",
+  "spend",
+  "subscription",
+  "the",
+  "third",
+  "this",
+  "to",
+  "usage",
+  "use",
+  "week",
+  "weekly",
+  "window",
+  "5h",
+  "7d",
+  "30d",
+]);
+
+const EFFORT_STOP_WORDS = new Set([
+  "high",
+  "medium",
+  "low",
+  "xhigh",
+  "max",
+  "minimal",
+  "latest",
+  "preview",
+  "experimental",
+]);
+
+function stripModelSuffixes(model: string): string {
+  return model
+    .trim()
+    .replace(/\[1m\]$/i, "")
+    .replace(/\([^)]*\)$/, "")
+    .trim();
+}
+
+function tokenizeIdentifier(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/u)
+    .filter((token) => token.length > 0);
+}
+
+function normalizePhrase(text: string): string {
+  return tokenizeIdentifier(text).join(" ");
+}
+
+function meaningfulTokens(text: string, includeDefault = false): string[] {
+  return tokenizeIdentifier(text).filter(
+    (token) =>
+      token.length >= 2 &&
+      !/^\d+$/.test(token) &&
+      !POOL_STOP_WORDS.has(token) &&
+      !EFFORT_STOP_WORDS.has(token) &&
+      (includeDefault || token !== "default"),
+  );
+}
+
+interface ResolvedModelDescriptor {
+  readonly raw: string;
+  readonly slug: string;
+  readonly stripped: string;
+  readonly name: string | null;
+  readonly shortName: string | null;
+  readonly subProvider: string | null;
+  readonly prefix: string | null;
+  readonly aliases: readonly string[];
+  readonly candidateIds: ReadonlySet<string>;
+  readonly tokens: ReadonlySet<string>;
+  readonly familyTokens: ReadonlySet<string>;
+  readonly phrases: readonly string[];
+}
+
+function resolveModelDescriptor(
+  models: ReadonlyArray<ServerProvider["models"][number]>,
+  model: string,
+): ResolvedModelDescriptor {
+  const raw = model.trim();
+  const stripped = stripModelSuffixes(raw);
+  const rawLower = raw.toLowerCase();
+  const strippedLower = stripped.toLowerCase();
+  const entry = models.find((candidate) => {
+    const slugLower = candidate.slug.toLowerCase();
+    if (slugLower === rawLower || slugLower === strippedLower) return true;
+    return (
+      candidate.aliases?.some((alias) => {
+        const aliasLower = alias.toLowerCase();
+        return aliasLower === rawLower || aliasLower === strippedLower;
+      }) ?? false
+    );
+  });
+  const slug = entry?.slug ?? stripped;
+  const normalizedSlug = stripModelSuffixes(slug);
+  const slashIndex = normalizedSlug.indexOf("/");
+  const prefix = slashIndex > 0 ? normalizedSlug.slice(0, slashIndex).toLowerCase() : null;
+  const aliases = entry?.aliases ?? [];
+  const candidateIds = new Set<string>(
+    [raw, stripped, slug, normalizedSlug, ...aliases]
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const tokenSources = [
+    normalizedSlug,
+    entry?.name ?? "",
+    entry?.shortName ?? "",
+    entry?.subProvider ?? "",
+    ...aliases.filter((alias) => !alias.endsWith("-default")),
+  ];
+  const tokens = new Set<string>();
+  const familyTokens = new Set<string>();
+  for (const source of tokenSources) {
+    const extracted = meaningfulTokens(source, true);
+    for (const token of extracted) tokens.add(token);
+    if (extracted[0]) familyTokens.add(extracted[0]);
+  }
+  if (prefix) {
+    for (const token of meaningfulTokens(prefix, true)) familyTokens.add(token);
+  }
+  if (entry?.subProvider) {
+    for (const token of meaningfulTokens(entry.subProvider, true)) familyTokens.add(token);
+  }
+  const phrases = [normalizedSlug, entry?.name ?? "", entry?.shortName ?? ""]
+    .map(normalizePhrase)
+    .filter((phrase) => phrase.length >= 3);
+  return {
+    raw,
+    slug: normalizedSlug,
+    stripped,
+    name: entry?.name ?? null,
+    shortName: entry?.shortName ?? null,
+    subProvider: entry?.subProvider?.toLowerCase() ?? null,
+    prefix,
+    aliases,
+    candidateIds,
+    tokens,
+    familyTokens,
+    phrases,
+  };
+}
+
+interface QuotaPoolGroup<W extends ServerProviderUsageWindow = ServerProviderUsageWindow> {
+  readonly poolId: string;
+  readonly poolLabel: string | null;
+  readonly poolDescription: string | null;
+  readonly windows: W[];
+  readonly modelIds: ReadonlySet<string>;
+  readonly providerIds: ReadonlySet<string>;
+  readonly matchTokens: ReadonlySet<string>;
+  readonly matchPhrases: readonly string[];
+  readonly isDefaultPool: boolean;
+  readonly isCatchAllPool: boolean;
+}
+
+function windowPoolMeta(
+  driver: ServerProvider["driver"] | undefined,
+  window: ServerProviderUsageWindow,
+): {
+  readonly poolId: string;
+  readonly poolLabel: string | null;
+  readonly poolDescription: string | null;
+  readonly isDefaultPool: boolean;
+  readonly isCatchAllPool: boolean;
+} {
+  if (driver === "cursor") {
+    if (window.id === "autoPercentUsed") {
+      return {
+        poolId: "auto",
+        poolLabel: window.poolLabel ?? "Cursor Models",
+        poolDescription: window.poolDescription ?? "Grok, Composer, and Auto use this allowance.",
+        isDefaultPool: false,
+        isCatchAllPool: false,
+      };
+    }
+    if (window.id === "apiPercentUsed") {
+      return {
+        poolId: "api",
+        poolLabel: window.poolLabel ?? "Other Models",
+        poolDescription:
+          window.poolDescription ??
+          "Usage allowance for third-party models such as Claude, GPT, and Gemini.",
+        isDefaultPool: false,
+        isCatchAllPool: true,
+      };
+    }
+    return {
+      poolId: window.poolId ?? "total",
+      poolLabel: window.poolLabel ?? null,
+      poolDescription: window.poolDescription ?? null,
+      isDefaultPool: true,
+      isCatchAllPool: false,
+    };
+  }
+  if (driver === "antigravity") {
+    const group = antigravityWindowGroup(window);
+    const poolId = window.poolId?.trim().toLowerCase() || group.key;
+    const inferredLabel =
+      window.poolLabel?.trim() ||
+      (poolId === "gemini"
+        ? "Gemini"
+        : poolId === "3p"
+          ? "Claude and GPT"
+          : window.label.replace(/\s+(?:session|weekly|monthly|quota|limit)$/i, "").trim() || null);
+    const labelForCheck = `${poolId} ${inferredLabel ?? ""} ${window.poolDescription ?? ""}`;
+    return {
+      poolId,
+      poolLabel: inferredLabel,
+      poolDescription: window.poolDescription ?? null,
+      isDefaultPool: poolId === "gemini" || poolId.startsWith("gemini-"),
+      isCatchAllPool:
+        poolId === "3p" ||
+        poolId.startsWith("3p-") ||
+        /\b(?:other|third[- ]party|3p)\b/i.test(labelForCheck),
+    };
+  }
+  if (driver === "codex") {
+    const colon = window.id.indexOf(":");
+    const poolId =
+      window.poolId?.trim().toLowerCase() ||
+      (colon > 0 ? window.id.slice(0, colon).toLowerCase() : "codex");
+    const isMain = poolId === "codex";
+    return {
+      poolId,
+      poolLabel: window.poolLabel?.trim() || (isMain ? null : poolId),
+      poolDescription: window.poolDescription ?? null,
+      isDefaultPool: isMain,
+      isCatchAllPool: false,
+    };
+  }
+  if (driver === "opencode") {
+    if (window.id.startsWith("go_") || window.poolId === "opencode-go") {
+      return {
+        poolId: "opencode-go",
+        poolLabel: window.poolLabel ?? "OpenCode Go",
+        poolDescription: window.poolDescription ?? null,
+        isDefaultPool: false,
+        isCatchAllPool: false,
+      };
+    }
+  }
+  if (window.poolId) {
+    const poolId = window.poolId.trim().toLowerCase();
+    const labelForCheck = `${poolId} ${window.poolLabel ?? ""} ${window.poolDescription ?? ""}`;
+    return {
+      poolId,
+      poolLabel: window.poolLabel?.trim() || null,
+      poolDescription: window.poolDescription ?? null,
+      isDefaultPool: false,
+      isCatchAllPool: /\b(?:other|third[- ]party|3p)\b/i.test(labelForCheck),
+    };
+  }
+  return {
+    poolId: "default",
+    poolLabel: window.poolLabel?.trim() || null,
+    poolDescription: window.poolDescription ?? null,
+    isDefaultPool: true,
+    isCatchAllPool: false,
+  };
+}
+
+function buildQuotaPools<W extends ServerProviderUsageWindow>(
+  driver: ServerProvider["driver"] | undefined,
+  windows: readonly W[],
+): QuotaPoolGroup<W>[] {
+  const byPool = new Map<string, QuotaPoolGroup<W>>();
+  for (const window of windows) {
+    const meta = windowPoolMeta(driver, window);
+    const existing = byPool.get(meta.poolId);
+    const modelIds = new Set(existing?.modelIds ?? []);
+    for (const id of window.modelIds ?? []) modelIds.add(id.toLowerCase());
+    const providerIds = new Set(existing?.providerIds ?? []);
+    for (const id of window.providerIds ?? []) providerIds.add(id.toLowerCase());
+    const matchTokens = new Set(existing?.matchTokens ?? []);
+    const tokenText = [meta.poolId, meta.poolLabel ?? "", meta.poolDescription ?? "", window.label];
+    for (const text of tokenText) {
+      for (const token of meaningfulTokens(text, driver === "cursor" && meta.poolId === "auto")) {
+        matchTokens.add(token);
+      }
+    }
+    if (driver === "cursor" && meta.poolId === "auto") {
+      matchTokens.add("default");
+      matchTokens.add("auto");
+    }
+    const matchPhrases = [
+      ...(existing?.matchPhrases ?? []),
+      ...[meta.poolLabel ?? "", meta.poolDescription ?? ""]
+        .map(normalizePhrase)
+        .filter((phrase) => phrase.length >= 3),
+    ];
+    byPool.set(meta.poolId, {
+      poolId: meta.poolId,
+      poolLabel: existing?.poolLabel ?? meta.poolLabel,
+      poolDescription: existing?.poolDescription ?? meta.poolDescription,
+      windows: existing ? [...existing.windows, window] : [window],
+      modelIds,
+      providerIds,
+      matchTokens,
+      matchPhrases: [...new Set(matchPhrases)],
+      isDefaultPool: (existing?.isDefaultPool ?? false) || meta.isDefaultPool,
+      isCatchAllPool: (existing?.isCatchAllPool ?? false) || meta.isCatchAllPool,
+    });
+  }
+  return [...byPool.values()];
+}
+
+function scorePoolForModel(pool: QuotaPoolGroup, descriptor: ResolvedModelDescriptor): number {
+  for (const id of descriptor.candidateIds) {
+    if (pool.modelIds.has(id)) return 1000;
+  }
+  if (
+    (descriptor.prefix && pool.providerIds.has(descriptor.prefix)) ||
+    (descriptor.subProvider && pool.providerIds.has(descriptor.subProvider))
+  ) {
+    return 800;
+  }
+  let bestPhrase = 0;
+  for (const modelPhrase of descriptor.phrases) {
+    for (const poolPhrase of pool.matchPhrases) {
+      if (poolPhrase.includes(modelPhrase) || modelPhrase.includes(poolPhrase)) {
+        bestPhrase = Math.max(bestPhrase, Math.min(modelPhrase.length, poolPhrase.length));
+      }
+    }
+  }
+  if (bestPhrase >= 4) return 600 + bestPhrase;
+
+  let tokenScore = 0;
+  for (const token of descriptor.tokens) {
+    if (!pool.matchTokens.has(token)) continue;
+    tokenScore += descriptor.familyTokens.has(token) ? 100 : 25;
+  }
+  if (tokenScore > 0) return 400 + tokenScore;
+  return 0;
+}
+
+function inferPoolFromSiblingModels<W extends ServerProviderUsageWindow>(
+  pools: readonly QuotaPoolGroup<W>[],
+  models: ReadonlyArray<ServerProvider["models"][number]>,
+  descriptor: ResolvedModelDescriptor,
+): QuotaPoolGroup<W> | null {
+  if (models.length === 0 || descriptor.tokens.size === 0) return null;
+  const poolBySiblingToken = new Map<string, Set<string>>();
+  for (const entry of models) {
+    const sibling = resolveModelDescriptor(models, entry.slug);
+    if (sibling.slug === descriptor.slug) continue;
+    let bestScore = 0;
+    let bestPool: QuotaPoolGroup<W> | null = null;
+    let tied = false;
+    for (const pool of pools) {
+      const score = scorePoolForModel(pool, sibling);
+      if (score > bestScore) {
+        bestScore = score;
+        bestPool = pool;
+        tied = false;
+      } else if (score > 0 && score === bestScore) {
+        tied = true;
+      }
+    }
+    if (!bestPool || tied || bestScore < 400) continue;
+    for (const token of sibling.tokens) {
+      const assigned = poolBySiblingToken.get(token) ?? new Set<string>();
+      assigned.add(bestPool.poolId);
+      poolBySiblingToken.set(token, assigned);
+    }
+  }
+  const votes = new Map<string, number>();
+  for (const token of descriptor.tokens) {
+    const assigned = poolBySiblingToken.get(token);
+    if (assigned?.size === 1) {
+      const [poolId] = assigned;
+      if (poolId) votes.set(poolId, (votes.get(poolId) ?? 0) + 1);
+    }
+  }
+  let bestPoolId: string | null = null;
+  let bestVotes = 0;
+  let tied = false;
+  for (const [poolId, count] of votes) {
+    if (count > bestVotes) {
+      bestVotes = count;
+      bestPoolId = poolId;
+      tied = false;
+    } else if (count === bestVotes) {
+      tied = true;
+    }
+  }
+  if (!bestPoolId || tied) return null;
+  return pools.find((pool) => pool.poolId === bestPoolId) ?? null;
+}
+
+export interface ModelUsageWindowsSelection<
+  W extends ServerProviderUsageWindow = ServerProviderUsageWindow,
+> {
+  readonly windows: readonly W[];
+  readonly extraWindows: readonly W[];
+  readonly poolId: string | null;
+  readonly poolLabel: string | null;
+  readonly hasMultiplePools: boolean;
+}
+
+function claudeWindowMatchesModel(
+  window: Pick<ServerProviderUsageWindow, "id" | "label" | "modelIds">,
+  descriptor: ResolvedModelDescriptor | null,
+): boolean {
+  if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
+  if (descriptor === null) return false;
+  if (window.modelIds?.some((id) => descriptor.candidateIds.has(id.toLowerCase()))) return true;
+  const scope = window.id.slice(SCOPED_WINDOW_PREFIX.length);
+  if (
+    scopeToken(descriptor.slug).includes(scope) ||
+    scopeToken(descriptor.raw).includes(scope) ||
+    (descriptor.name !== null && scopeToken(descriptor.name).includes(scope)) ||
+    descriptor.aliases.some((alias) => scopeToken(alias).includes(scope))
+  ) {
+    return true;
+  }
+  const labelTokens = meaningfulTokens(window.label);
+  return labelTokens.length > 0 && labelTokens.every((token) => descriptor.tokens.has(token));
+}
+
+function openCodeWindowMatchesModel(
+  window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds" | "poolId">,
+  descriptor: ResolvedModelDescriptor | null,
+): boolean {
+  const isGoWindow = window.id.startsWith("go_") || window.poolId === "opencode-go";
+  if (descriptor === null) return true;
+  const isGoModel = descriptor.prefix === "opencode-go";
+  if (isGoWindow) return isGoModel;
+  if (window.modelIds !== undefined) {
+    return window.modelIds.some((id) => descriptor.candidateIds.has(id.toLowerCase()));
+  }
+  if (window.providerIds !== undefined) {
+    return (
+      descriptor.prefix !== null &&
+      window.providerIds.some((id) => id.toLowerCase() === descriptor.prefix)
+    );
+  }
+  return !isGoModel;
+}
+
+/**
+ * Selects the quota pool windows that govern `model` without hardcoding model slugs.
+ * Uses explicit `modelIds`/`providerIds`, upstream pool metadata (`poolId`/`poolLabel`/`poolDescription`),
+ * dynamic token/sibling matching against the provider's discovered model catalog, and catch-all/default fallbacks.
+ */
+export function selectUsageWindowsForModel<W extends ServerProviderUsageWindow>(input: {
+  readonly driver: ServerProvider["driver"] | undefined;
+  readonly windows: readonly W[];
+  readonly models?: ReadonlyArray<ServerProvider["models"][number]> | undefined;
+  readonly model: string | null;
+}): ModelUsageWindowsSelection<W> {
+  const { driver, model } = input;
+  const ordered = sortUsageWindows(driver, input.windows);
+  const models = input.models ?? [];
+  const descriptor = model && model.trim() ? resolveModelDescriptor(models, model) : null;
+
+  // Separate extra/overage windows from primary plan windows.
+  const hasCodexPlan =
+    driver === "codex" && ordered.some(({ id }) => id === "primary" || id === "secondary");
+  const hasClaudePlan =
+    driver === "claudeAgent" && ordered.some(({ id }) => id === "five_hour" || id === "seven_day");
+  const hasCursorSplit =
+    driver === "cursor" &&
+    ordered.some(({ id }) => id === "autoPercentUsed") &&
+    ordered.some(({ id }) => id === "apiPercentUsed");
+
+  const primary: W[] = [];
+  const extraWindows: W[] = [];
+  for (const window of ordered) {
+    if (hasCodexPlan && window.id === "individual") {
+      extraWindows.push(window);
+      continue;
+    }
+    if (hasClaudePlan && window.id === "monthly_spend") {
+      extraWindows.push(window);
+      continue;
+    }
+    if (hasCursorSplit && window.id === "totalPercentUsed") {
+      continue;
+    }
+    primary.push(window);
+  }
+
+  if (primary.length === 0) {
+    return {
+      windows: extraWindows,
+      extraWindows: [],
+      poolId: null,
+      poolLabel: null,
+      hasMultiplePools: false,
+    };
+  }
+
+  if (driver === "claudeAgent") {
+    const scoped = primary.filter((window) => window.id.startsWith(SCOPED_WINDOW_PREFIX));
+    const matched = primary.filter((window) => claudeWindowMatchesModel(window, descriptor));
+    const matchedScoped = matched.filter((window) => window.id.startsWith(SCOPED_WINDOW_PREFIX));
+    return {
+      windows: matched.length > 0 ? matched : primary,
+      extraWindows,
+      poolId: matchedScoped[0]?.id ?? null,
+      poolLabel: matchedScoped[0]?.label ?? null,
+      hasMultiplePools: scoped.length > 0,
+    };
+  }
+
+  if (driver === "opencode") {
+    const hasGo = primary.some(
+      (window) => window.id.startsWith("go_") || window.poolId === "opencode-go",
+    );
+    const hasBudgets = primary.some(
+      (window) => !window.id.startsWith("go_") && window.poolId !== "opencode-go",
+    );
+    const matched = primary.filter((window) => openCodeWindowMatchesModel(window, descriptor));
+    const isGo =
+      matched.length > 0 &&
+      matched.every((w) => w.id.startsWith("go_") || w.poolId === "opencode-go");
+    return {
+      windows: matched,
+      extraWindows,
+      poolId: isGo ? "opencode-go" : (matched[0]?.poolId ?? null),
+      poolLabel: isGo ? "OpenCode Go" : (matched[0]?.poolLabel ?? null),
+      hasMultiplePools:
+        (hasGo && hasBudgets) || primary.filter((w) => w.modelIds?.length).length > 1,
+    };
+  }
+
+  const pools = buildQuotaPools(driver, primary);
+  if (pools.length <= 1) {
+    const only = pools[0];
+    if (!only) {
+      return {
+        windows: primary,
+        extraWindows,
+        poolId: null,
+        poolLabel: null,
+        hasMultiplePools: false,
+      };
+    }
+    if (descriptor !== null) {
+      const hasExplicitScope = only.modelIds.size > 0 || only.providerIds.size > 0;
+      const explicitMatch = hasExplicitScope && scorePoolForModel(only, descriptor) >= 800;
+      if (hasExplicitScope && !explicitMatch) {
+        return {
+          windows: [],
+          extraWindows,
+          poolId: null,
+          poolLabel: null,
+          hasMultiplePools: false,
+        };
+      }
+      if (driver === "antigravity" && (only.poolId === "3p" || only.poolId === "gemini")) {
+        const isGeminiModel = descriptor.tokens.has("gemini");
+        if (
+          (only.poolId === "3p" && isGeminiModel) ||
+          (only.poolId === "gemini" && !isGeminiModel && scorePoolForModel(only, descriptor) === 0)
+        ) {
+          return {
+            windows: [],
+            extraWindows,
+            poolId: null,
+            poolLabel: null,
+            hasMultiplePools: false,
+          };
+        }
+      }
+      if (driver === "cursor" && (only.poolId === "auto" || only.poolId === "api")) {
+        const matchesAuto = scorePoolForModel(only, descriptor) >= 400;
+        if (only.poolId === "auto" && !matchesAuto) {
+          return {
+            windows: [],
+            extraWindows,
+            poolId: null,
+            poolLabel: null,
+            hasMultiplePools: false,
+          };
+        }
+      }
+      if (driver === "codex" && !only.isDefaultPool && scorePoolForModel(only, descriptor) < 400) {
+        return {
+          windows: [],
+          extraWindows,
+          poolId: null,
+          poolLabel: null,
+          hasMultiplePools: false,
+        };
+      }
+    }
+    return {
+      windows: only.windows,
+      extraWindows,
+      poolId: only.poolId !== "default" ? only.poolId : null,
+      poolLabel: only.poolLabel,
+      hasMultiplePools: false,
+    };
+  }
+
+  if (descriptor === null) {
+    const defaultPool = pools.find((pool) => pool.isDefaultPool) ?? pools[0]!;
+    return {
+      windows: defaultPool.windows,
+      extraWindows,
+      poolId: defaultPool.poolId,
+      poolLabel: defaultPool.poolLabel,
+      hasMultiplePools: true,
+    };
+  }
+
+  let bestScore = 0;
+  let bestPool: QuotaPoolGroup<W> | null = null;
+  for (const pool of pools) {
+    const score = scorePoolForModel(pool, descriptor);
+    if (score > bestScore) {
+      bestScore = score;
+      bestPool = pool;
+    }
+  }
+  if (!bestPool) {
+    bestPool = inferPoolFromSiblingModels(pools, models, descriptor);
+  }
+  if (!bestPool) {
+    // When a provider has a catch-all third-party pool (e.g. Antigravity 3P or Cursor Other Models)
+    // alongside specific pools, an unrecognized model belongs to the catch-all pool; for Codex,
+    // unrecognized models belong to the default "codex" pool.
+    bestPool =
+      (driver === "codex"
+        ? pools.find((pool) => pool.isDefaultPool)
+        : pools.find((pool) => pool.isCatchAllPool)) ??
+      pools.find((pool) => pool.isDefaultPool) ??
+      pools[0]!;
+  }
+  return {
+    windows: bestPool.windows,
+    extraWindows,
+    poolId: bestPool.poolId,
+    poolLabel: bestPool.poolLabel,
+    hasMultiplePools: true,
+  };
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -64,18 +745,20 @@ export function exhaustedUsageWindow(
   const hasClaudePlanWindows =
     provider?.driver === "claudeAgent" &&
     windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+  const isActiveExhausted = (window: ServerProviderUsageWindow) =>
+    !(hasClaudePlanWindows && window.id === "monthly_spend") &&
+    window.overageAllowed !== true &&
+    (window.usedPercent ?? 0) >= 100 &&
+    (!window.resetsAt ||
+      !Number.isFinite(Date.parse(window.resetsAt)) ||
+      Date.parse(window.resetsAt) > now);
   const exhausted = windows.filter(
     (window) =>
-      !(hasClaudePlanWindows && window.id === "monthly_spend") &&
-      window.overageAllowed !== true &&
-      (window.usedPercent ?? 0) >= 100 &&
+      isActiveExhausted(window) &&
       (model == null || window.modelIds === undefined || window.modelIds.includes(model)) &&
       (model == null ||
         window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
-      (!window.resetsAt ||
-        !Number.isFinite(Date.parse(window.resetsAt)) ||
-        Date.parse(window.resetsAt) > now),
+        window.providerIds.includes(model.split("/")[0] ?? "")),
   );
   if (model === undefined) return exhausted[0];
   // A null model asks when the first usable pool reopens for the account.
@@ -100,26 +783,33 @@ export function exhaustedUsageWindow(
           return limits.find(({ id }) => id === "totalPercentUsed");
         return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
       case "antigravity": {
-        const requiredPools =
-          windows.some(({ id }) => id.startsWith("gemini-")) &&
-          windows.some(({ id }) => id.startsWith("3p-"))
-            ? 2
-            : 1;
+        const allPoolIds = new Set(
+          windows.map((window) => windowPoolMeta(provider.driver, window).poolId),
+        );
+        const requiredPools = Math.max(1, allPoolIds.size);
         const pools = new Set<string>();
-        return limits.find(({ id }) => {
-          const pool = /^(gemini|3p)-/.exec(id)?.[1];
-          if (!pool) return true;
+        return limits.find((window) => {
+          const pool = windowPoolMeta(provider.driver, window).poolId;
           pools.add(pool);
           return pools.size === requiredPools;
         });
       }
+      case "codex":
+        return limits.find((window) => windowPoolMeta(provider.driver, window).isDefaultPool);
       default:
         return limits[0];
     }
   }
   switch (provider?.driver) {
-    case "claudeAgent":
-      return exhausted.find((window) => windowLimitsModel(window, model));
+    case "claudeAgent": {
+      const selected = selectUsageWindowsForModel({
+        driver: provider.driver,
+        windows,
+        models: provider.models,
+        model,
+      });
+      return selected.windows.find(isActiveExhausted);
+    }
     case "cursor": {
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
@@ -128,26 +818,34 @@ export function exhaustedUsageWindow(
         !windows.some(({ id }) => id === "autoPercentUsed")
           ? exhausted.find((window) => window.id === "totalPercentUsed")
           : undefined;
-      return total ?? (/^(auto|default|grok|composer)/.test(model) ? auto && api : api);
-    }
-    case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
+      if (total) return total;
+      const selected = selectUsageWindowsForModel({
+        driver: provider.driver,
+        windows,
+        models: provider.models,
+        model,
       });
+      return selected.poolId === "auto" ? auto && api : api;
     }
-    case "opencode":
-      return exhausted.find(
-        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-      );
+    case "antigravity":
+    case "codex": {
+      const selected = selectUsageWindowsForModel({
+        driver: provider.driver,
+        windows,
+        models: provider.models,
+        model,
+      });
+      return selected.windows.find(isActiveExhausted);
+    }
+    case "opencode": {
+      const selected = selectUsageWindowsForModel({
+        driver: provider.driver,
+        windows,
+        models: provider.models,
+        model,
+      });
+      return selected.windows.find(isActiveExhausted);
+    }
     default:
       return exhausted[0];
   }
@@ -1343,4 +2041,343 @@ export function collectProviderUsageLimits(
     }
   }
   return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
+}
+
+export type ComposerUsageTone = "normal" | "warning" | "error";
+
+export interface ComposerUsageWindowItem {
+  readonly id: string;
+  readonly kind: ServerProviderUsageWindow["kind"];
+  readonly label: string;
+  readonly usedPercent: number;
+  readonly remainingPercent: number;
+  readonly resetsAt?: string | undefined;
+  readonly windowDurationMins?: number | undefined;
+  readonly pace: LimitPace | null;
+  readonly paceRemainingPercent: number | null;
+  readonly tone: ComposerUsageTone;
+  readonly accountCount?: number | undefined;
+}
+
+export interface ComposerUsageLimitsSummary {
+  readonly driver: ServerProvider["driver"];
+  /** "dual" when a 5-hour/session window and a longer-term window are both active; otherwise "single". */
+  readonly mode: "dual" | "single";
+  readonly primary: ComposerUsageWindowItem;
+  readonly secondary: ComposerUsageWindowItem | null;
+  readonly windows: readonly ComposerUsageWindowItem[];
+  readonly extraWindows: readonly ComposerUsageWindowItem[];
+  readonly poolId: string | null;
+  readonly poolLabel: string | null;
+  readonly hasMultiplePools: boolean;
+  readonly sourceKind: "plan" | "provider" | "hub" | "http";
+  readonly sourceName: string;
+  readonly accountCount: number;
+  readonly credits: ServerProviderUsageLimits["credits"] | undefined;
+  readonly resetCredits: ServerProviderUsageLimits["resetCredits"] | undefined;
+  readonly resetCreditInput: ProviderConsumeResetCreditInput | undefined;
+  readonly externalUsage: ServerProviderUsageLimits["externalUsage"] | undefined;
+  readonly tone: ComposerUsageTone;
+}
+
+const COMPOSER_USAGE_ENVIRONMENT = EnvironmentId.make("composer-usage");
+
+function usageToneForRemaining(remaining: number): ComposerUsageTone {
+  if (remaining <= 10) return "error";
+  if (remaining <= 25) return "warning";
+  return "normal";
+}
+
+function worstTone(a: ComposerUsageTone, b: ComposerUsageTone | undefined): ComposerUsageTone {
+  if (a === "error" || b === "error") return "error";
+  if (a === "warning" || b === "warning") return "warning";
+  return "normal";
+}
+
+function toComposerWindowItem(
+  window: ServerProviderUsageWindow,
+  now: number,
+  override?: {
+    readonly remainingPercent?: number;
+    readonly usedPercent?: number;
+    readonly pace?: LimitPace | null;
+    readonly paceRemainingPercent?: number | null;
+    readonly resetsAt?: string | undefined;
+    readonly accountCount?: number | undefined;
+  },
+): ComposerUsageWindowItem {
+  const remaining = override?.remainingPercent ?? remainingPercent(window);
+  const used = override?.usedPercent ?? Math.round(Math.max(0, Math.min(100, window.usedPercent)));
+  return {
+    id: window.id,
+    kind: window.kind,
+    label: window.label,
+    usedPercent: used,
+    remainingPercent: remaining,
+    ...(override?.resetsAt !== undefined
+      ? override.resetsAt
+        ? { resetsAt: override.resetsAt }
+        : {}
+      : window.resetsAt
+        ? { resetsAt: window.resetsAt }
+        : {}),
+    ...(window.windowDurationMins !== undefined
+      ? { windowDurationMins: window.windowDurationMins }
+      : {}),
+    pace: override?.pace !== undefined ? override.pace : paceOf(window, now),
+    paceRemainingPercent:
+      override?.paceRemainingPercent !== undefined
+        ? override.paceRemainingPercent
+        : paceRemainingPercent(window, now),
+    tone: usageToneForRemaining(remaining),
+    ...(override?.accountCount !== undefined ? { accountCount: override.accountCount } : {}),
+  };
+}
+
+function buildComposerSummaryFromWindows(input: {
+  readonly driver: ServerProvider["driver"];
+  readonly windows: readonly ComposerUsageWindowItem[];
+  readonly extraWindows: readonly ComposerUsageWindowItem[];
+  readonly poolId: string | null;
+  readonly poolLabel: string | null;
+  readonly hasMultiplePools: boolean;
+  readonly sourceKind: ComposerUsageLimitsSummary["sourceKind"];
+  readonly sourceName: string;
+  readonly accountCount: number;
+  readonly credits: ServerProviderUsageLimits["credits"] | undefined;
+  readonly resetCredits: ServerProviderUsageLimits["resetCredits"] | undefined;
+  readonly resetCreditInput: ProviderConsumeResetCreditInput | undefined;
+  readonly externalUsage: ServerProviderUsageLimits["externalUsage"] | undefined;
+}): ComposerUsageLimitsSummary | null {
+  if (input.windows.length === 0) return null;
+  const sessionWindow = input.windows.find((window) => window.kind === "session") ?? null;
+  const weeklyWindows = input.windows.filter((window) => window.kind === "weekly");
+  const bindingWeekly =
+    weeklyWindows.length > 0
+      ? weeklyWindows.reduce((tightest, candidate) =>
+          candidate.usedPercent > tightest.usedPercent ? candidate : tightest,
+        )
+      : null;
+  const monthlyWindow = input.windows.find((window) => window.kind === "monthly") ?? null;
+  const secondaryCandidate = bindingWeekly ?? monthlyWindow;
+  const dual = sessionWindow !== null && secondaryCandidate !== null;
+  const primary = dual
+    ? sessionWindow
+    : (sessionWindow ??
+      bindingWeekly ??
+      monthlyWindow ??
+      input.windows.reduce((tightest, candidate) =>
+        candidate.usedPercent > tightest.usedPercent ? candidate : tightest,
+      ));
+  const secondary = dual ? secondaryCandidate : null;
+  return {
+    driver: input.driver,
+    mode: dual ? "dual" : "single",
+    primary,
+    secondary,
+    windows: input.windows,
+    extraWindows: input.extraWindows,
+    poolId: input.poolId,
+    poolLabel: input.poolLabel,
+    hasMultiplePools: input.hasMultiplePools,
+    sourceKind: input.sourceKind,
+    sourceName: input.sourceName,
+    accountCount: input.accountCount,
+    credits: input.credits,
+    resetCredits: input.resetCredits,
+    resetCreditInput: input.resetCreditInput,
+    externalUsage: input.externalUsage,
+    tone: worstTone(primary.tone, secondary?.tone),
+  };
+}
+
+/**
+ * Resolves the active model's quota pool and dual/single ring representation for the chat composer.
+ * Shared across web, desktop, mobile, and mobile-nitro so every client renders the exact same pool.
+ */
+export function resolveComposerUsageLimits(input: {
+  readonly providerInstanceId: ProviderInstanceId | null;
+  readonly model: string | null;
+  readonly providers: readonly ServerProvider[];
+  readonly sources: UsageLimitSourceSnapshots;
+  readonly now: number;
+}): ComposerUsageLimitsSummary | null {
+  const { providerInstanceId, model, providers, sources, now } = input;
+  if (providerInstanceId === null) return null;
+  const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  if (!provider) return null;
+
+  const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
+  const reportOwn = report?.accounts.find((entry) => entry.instanceId === provider.instanceId);
+  const ownLimits = reportOwn?.limits ?? provider.usageLimits;
+  const ownReadable = ownLimits !== undefined && limitsNotice(ownLimits) === null;
+
+  // 1. Native / instance limits when readable.
+  if (ownReadable) {
+    const selected = selectUsageWindowsForModel({
+      driver: provider.driver,
+      windows: ownLimits.windows,
+      models: provider.models,
+      model,
+    });
+    if (selected.windows.length > 0) {
+      const planLabel = provider.auth.label?.trim() || null;
+      const providerName =
+        provider.displayName?.trim() ||
+        PROVIDER_DISPLAY_NAMES[provider.driver] ||
+        String(provider.driver);
+      return buildComposerSummaryFromWindows({
+        driver: provider.driver,
+        windows: selected.windows.map((window) => toComposerWindowItem(window, now)),
+        extraWindows: selected.extraWindows.map((window) => toComposerWindowItem(window, now)),
+        poolId: selected.poolId,
+        poolLabel: selected.poolLabel,
+        hasMultiplePools: selected.hasMultiplePools,
+        sourceKind: planLabel ? "plan" : "provider",
+        sourceName: planLabel ?? providerName,
+        accountCount: 1,
+        credits: ownLimits.credits,
+        resetCredits: ownLimits.resetCredits,
+        resetCreditInput: reportOwn?.resetCreditInput ?? { instanceId: provider.instanceId },
+        externalUsage: ownLimits.externalUsage,
+      });
+    }
+  }
+
+  // 2. CLIProxyAPI hub routed accounts for this instance + model.
+  const hubs = instanceHubs(provider, sources);
+  if (hubs.length > 0) {
+    const routes = hubRoutes(hubs, provider.driver, model);
+    const routed = hubs.map((source) => ({
+      ...source,
+      accounts: source.accounts.filter(routes),
+    }));
+    const readable = routed
+      .flatMap((source) => source.accounts)
+      .filter((account) => limitsNotice(account.usageLimits) === null);
+    if (readable.length > 0) {
+      const signedIn = providers.filter((candidate) =>
+        readable.some(
+          (account) =>
+            account.driver === candidate.driver &&
+            account.workspaceId === candidate.auth.workspaceId &&
+            account.email !== undefined &&
+            account.email.toLowerCase() === candidate.auth.email?.toLowerCase(),
+        ),
+      );
+      const presentations = new Map([
+        [
+          COMPOSER_USAGE_ENVIRONMENT,
+          {
+            entry: { target: { label: "" } },
+            serverConfig: { providers: signedIn, usageLimitSources: routed },
+          },
+        ],
+      ]);
+      const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+      const pool = pools.find((entry) => entry.driver === provider.driver) ?? pools[0];
+      if (pool) {
+        const rawWindows = displayLimitWindows(pool).map(
+          (poolWindow): ServerProviderUsageWindow => {
+            const sample = poolWindow.members[0]?.window;
+            const nextReset = poolWindow.resets.find(
+              (reset) =>
+                reset.at > now && (poolWindow.members.length === 1 || reset.restoresPercent > 0),
+            );
+            return {
+              id: poolWindow.id,
+              kind: poolWindow.kind,
+              label: poolWindow.label,
+              usedPercent: poolWindow.usedPercent,
+              ...(sample?.modelIds ? { modelIds: sample.modelIds } : {}),
+              ...(sample?.providerIds ? { providerIds: sample.providerIds } : {}),
+              ...(sample?.poolId ? { poolId: sample.poolId } : {}),
+              ...(sample?.poolLabel ? { poolLabel: sample.poolLabel } : {}),
+              ...(sample?.poolDescription ? { poolDescription: sample.poolDescription } : {}),
+              ...(sample?.windowDurationMins !== undefined
+                ? { windowDurationMins: sample.windowDurationMins }
+                : {}),
+              ...(nextReset
+                ? { resetsAt: DateTime.formatIso(DateTime.makeUnsafe(nextReset.at)) }
+                : sample?.resetsAt
+                  ? { resetsAt: sample.resetsAt }
+                  : {}),
+            };
+          },
+        );
+        const poolWindowByKey = new Map(
+          displayLimitWindows(pool).map((w) => [`${w.kind}:${w.id}`, w] as const),
+        );
+        const selected = selectUsageWindowsForModel({
+          driver: pool.driver,
+          windows: rawWindows,
+          models: provider.models,
+          model,
+        });
+        const toHubItem = (window: ServerProviderUsageWindow) => {
+          const pw = poolWindowByKey.get(`${window.kind}:${window.id}`);
+          return toComposerWindowItem(
+            window,
+            now,
+            pw
+              ? {
+                  remainingPercent: pw.remainingPercent,
+                  usedPercent: pw.usedPercent,
+                  pace: pw.pace,
+                  paceRemainingPercent: pw.paceRemainingPercent,
+                  accountCount: pw.members.length,
+                }
+              : undefined,
+          );
+        };
+        const sourceLabels = [
+          ...new Set(routed.filter((s) => s.accounts.length > 0).map((s) => s.label)),
+        ];
+        const summary = buildComposerSummaryFromWindows({
+          driver: pool.driver,
+          windows: selected.windows.map(toHubItem),
+          extraWindows: selected.extraWindows.map(toHubItem),
+          poolId: selected.poolId,
+          poolLabel: selected.poolLabel,
+          hasMultiplePools: selected.hasMultiplePools,
+          sourceKind: "hub",
+          sourceName: sourceLabels.join(", ") || "CLI Proxy",
+          accountCount: pool.accounts.length,
+          credits: undefined,
+          resetCredits: undefined,
+          resetCreditInput: undefined,
+          externalUsage: undefined,
+        });
+        if (summary) return summary;
+      }
+    }
+  }
+
+  // 3. HTTP quota source bound to this providerInstanceId.
+  for (const source of sources) {
+    if (source.kind !== "http") continue;
+    const account = source.quotaAccounts?.find(
+      (candidate) =>
+        candidate.providerInstanceId === providerInstanceId && candidate.windows.length > 0,
+    );
+    if (!account) continue;
+    const windows = sortUsageWindows(provider.driver, account.windows);
+    return buildComposerSummaryFromWindows({
+      driver: provider.driver,
+      windows: windows.map((window) => toComposerWindowItem(window, now)),
+      extraWindows: [],
+      poolId: null,
+      poolLabel: null,
+      hasMultiplePools: false,
+      sourceKind: "http",
+      sourceName: account.label,
+      accountCount: 1,
+      credits: undefined,
+      resetCredits: undefined,
+      resetCreditInput: undefined,
+      externalUsage: undefined,
+    });
+  }
+
+  return null;
 }

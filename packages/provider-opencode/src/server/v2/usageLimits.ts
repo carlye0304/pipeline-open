@@ -141,6 +141,8 @@ export const readServerUsageLimits = Effect.fn("OpenCode2Client.usageLimits")(fu
           id: `go_${key}`,
           kind,
           label: `Go ${kind}`,
+          poolId: "opencode-go",
+          poolLabel: "OpenCode Go",
           usedPercent: meter.limited ? 100 : clampPercent(meter.percent),
           resetsAt: resetTime(meter.resetsAt),
           ...(duration === undefined ? {} : { windowDurationMins: duration }),

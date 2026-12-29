@@ -19,10 +19,17 @@ interface CodexRateLimitWindow {
 
 export interface CodexRateLimitSnapshot {
   readonly limitId?: string | null;
+  readonly limitName?: string | null;
+  readonly normalModelSlug?: string | null;
   readonly planType?: string | null;
   readonly rateLimitReachedType?: string | null;
   readonly primary?: CodexRateLimitWindow | null;
   readonly secondary?: CodexRateLimitWindow | null;
+  readonly credits?: {
+    readonly balance?: string | null;
+    readonly hasCredits: boolean;
+    readonly unlimited: boolean;
+  } | null;
   readonly individualLimit?: {
     readonly remainingPercent: number;
     readonly resetsAt: number;
@@ -57,35 +64,39 @@ function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
   return kind === "session" ? "Session" : kind === "weekly" ? "Weekly" : "Monthly";
 }
 
-/** primary/secondary are positions; without windowDurationMins, paid plans use 5-hour/weekly windows and Free/Go use monthly. */
-function codexRateLimitsToWindows(
+function codexSnapshotToWindows(
   snapshot: CodexRateLimitSnapshot,
+  scope?: {
+    readonly poolId: string;
+    readonly poolLabel: string;
+    readonly modelIds?: ReadonlyArray<string> | undefined;
+  },
 ): ReadonlyArray<ServerProviderUsageWindow> {
-  // Keep model-specific limits out of main allowance rows; older CLIs omit limit IDs.
-  if (snapshot.limitId && snapshot.limitId !== "codex") return [];
   const isMonthlyPlan = snapshot.planType === "free" || snapshot.planType === "go";
   const positions = [
     ["primary", snapshot.primary, isMonthlyPlan ? MONTH_MINS : SESSION_MINS],
     ["secondary", snapshot.secondary, WEEK_MINS],
   ] as const;
   const windows: ServerProviderUsageWindow[] = [];
-  for (const [id, window, fallbackMins] of positions) {
+  for (const [position, window, fallbackMins] of positions) {
     if (!window || !Number.isFinite(window.usedPercent)) continue;
     const windowDurationMins =
       typeof window.windowDurationMins === "number" ? window.windowDurationMins : fallbackMins;
     const kind = kindForDuration(windowDurationMins);
     const resetsAt = isoFromEpochSeconds(window.resetsAt);
     windows.push({
-      id,
+      id: scope ? `${scope.poolId}:${position}` : position,
       kind,
-      label: labelForKind(kind),
+      label: scope ? `${scope.poolLabel} ${labelForKind(kind).toLowerCase()}` : labelForKind(kind),
+      ...(scope?.modelIds ? { modelIds: scope.modelIds } : {}),
+      ...(scope ? { poolId: scope.poolId, poolLabel: scope.poolLabel } : {}),
       usedPercent: clampPercent(window.usedPercent),
       windowDurationMins,
       ...(resetsAt ? { resetsAt } : {}),
     });
   }
   const individualLimit = snapshot.individualLimit;
-  if (individualLimit && Number.isFinite(individualLimit.remainingPercent)) {
+  if (!scope && individualLimit && Number.isFinite(individualLimit.remainingPercent)) {
     const resetsAt = isoFromEpochSeconds(individualLimit.resetsAt);
     windows.push({
       id: "individual",
@@ -96,6 +107,28 @@ function codexRateLimitsToWindows(
     });
   }
   return windows;
+}
+
+/** primary/secondary are positions; without windowDurationMins, paid plans use 5-hour/weekly windows and Free/Go use monthly. */
+function codexRateLimitsToWindows(
+  snapshot: CodexRateLimitSnapshot,
+): ReadonlyArray<ServerProviderUsageWindow> {
+  // Keep model-specific limits out of main allowance rows; older CLIs omit limit IDs.
+  if (snapshot.limitId && snapshot.limitId !== "codex") return [];
+  return codexSnapshotToWindows(snapshot);
+}
+
+function codexCreditsToContract(
+  snapshot: CodexRateLimitSnapshot,
+): ServerProviderUsageLimits["credits"] {
+  const credits = snapshot.credits;
+  if (!credits?.hasCredits) return undefined;
+  const balance = credits.balance?.trim() || undefined;
+  if (!balance && !credits.unlimited) return undefined;
+  return {
+    ...(balance ? { balance } : {}),
+    ...(credits.unlimited ? { unlimited: true } : {}),
+  };
 }
 
 function codexResetCreditsToContract(
@@ -124,12 +157,31 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const mainSnapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
+  const mainWindows = codexRateLimitsToWindows(mainSnapshot);
+  // Model-specific buckets that declare their own name or normal model slug become scoped pools
+  // automatically so model updates need no hardcoded list.
+  const scopedWindows = Object.entries(input.rateLimitsByLimitId ?? {}).flatMap(
+    ([rawLimitId, entry]) => {
+      const limitId = (entry.limitId ?? rawLimitId).trim();
+      if (!limitId || limitId === "codex") return [];
+      const limitName = entry.limitName?.trim();
+      const normalModelSlug = entry.normalModelSlug?.trim();
+      if (!limitName && !normalModelSlug) return [];
+      return codexSnapshotToWindows(entry, {
+        poolId: limitId,
+        poolLabel: limitName ?? normalModelSlug ?? limitId,
+        ...(normalModelSlug ? { modelIds: [normalModelSlug] } : {}),
+      });
+    },
+  );
+  const credits = codexCreditsToContract(mainSnapshot);
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
-      windows,
+      windows: [...mainWindows, ...scopedWindows],
     }),
+    ...(credits ? { credits } : {}),
     ...(resetCredits ? { resetCredits } : {}),
   };
 }

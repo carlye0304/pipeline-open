@@ -1,6 +1,8 @@
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { selectUsageWindowsForModel } from "@t3tools/shared/usageLimits";
 import { T, useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -11,11 +13,15 @@ import { AccountLimits, ResetCredits } from "../usage/UsageLimitsSection";
 export function ComposerUsageLimits({
   report,
   environmentId,
+  providers,
+  model = null,
   maxHeight,
   onClose,
 }: {
   readonly report: UsageLimitsReport;
   readonly environmentId: EnvironmentId;
+  readonly providers?: readonly ServerProvider[] | undefined;
+  readonly model?: string | null;
   readonly maxHeight: number;
   readonly onClose: () => void;
 }) {
@@ -40,6 +46,30 @@ export function ComposerUsageLimits({
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
           const driverLabel = providerClients.get(account.driver)?.label ?? account.driver;
+          const matchedProvider = account.instanceId
+            ? providers?.find((entry) => entry.instanceId === account.instanceId)
+            : undefined;
+          const selectedPool = selectUsageWindowsForModel({
+            driver: account.driver,
+            windows: account.limits.windows,
+            models: matchedProvider?.models,
+            model,
+          });
+          const scopedLimits =
+            selectedPool.windows.length > 0
+              ? {
+                  ...account.limits,
+                  windows: [...selectedPool.windows, ...selectedPool.extraWindows],
+                }
+              : account.limits;
+          const detail = [
+            account.plan,
+            selectedPool.hasMultiplePools && selectedPool.poolLabel
+              ? selectedPool.poolLabel
+              : undefined,
+          ]
+            .filter(Boolean)
+            .join(" · ");
           return (
             <AccountLimits
               key={account.id}
@@ -56,8 +86,8 @@ export function ComposerUsageLimits({
                       : driverLabel)
                   : account.label
               }
-              detail={account.plan}
-              limits={account.limits}
+              detail={detail || undefined}
+              limits={scopedLimits}
               now={now}
               trailing={index === 0 ? close : undefined}
               footer={

@@ -203,6 +203,7 @@ import {
   useComposerLocalCommands,
 } from "./composerLocalCommands.ts";
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
+import { ComposerUsageIndicator } from "./ComposerUsageIndicator.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
@@ -1846,6 +1847,17 @@ export const Composer = memo(function Composer(props: {
       }
     />
   );
+  const usageIndicator = (
+    <ComposerUsageIndicator
+      providerInstanceId={picks.selection?.instanceId ?? null}
+      model={picks.selection?.model ?? null}
+      providers={picks.config?.providers ?? []}
+      sources={picks.config?.usageLimitSources}
+      size={BUTTON}
+      enabled={editable}
+      onPress={() => setUsageOpenedAt((current) => (current === null ? Date.now() : null))}
+    />
+  );
   const compactControl =
     compaction.tokens === null ? null : (
       <CompactBeforeSendControl
@@ -2117,7 +2129,12 @@ export const Composer = memo(function Composer(props: {
         ) : null}
         <View ref={pillRow} layout={pillContainerLayout}>
           <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-            {expanded ? null : attachButton}
+            {expanded ? null : (
+              <>
+                {attachButton}
+                {usageIndicator}
+              </>
+            )}
             <View layout={textLayout}>
               <ComposerEditor
                 placeholder={offeredPromptSuggestion ?? placeholder}
@@ -2248,6 +2265,7 @@ export const Composer = memo(function Composer(props: {
           {expanded ? (
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
               {attachButton}
+              {usageIndicator}
               {trailingControls}
             </View>
           ) : null}

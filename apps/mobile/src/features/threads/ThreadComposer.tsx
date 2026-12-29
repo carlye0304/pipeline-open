@@ -91,6 +91,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
+import { ComposerUsageRingButton } from "./ComposerUsageRingButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
 import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
@@ -232,6 +233,7 @@ export interface ThreadComposerProps {
     stillSendable?: () => boolean,
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
+  readonly usageLimitsOpen?: boolean;
   readonly canSwitchProvider: boolean;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
@@ -446,9 +448,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const sendLabel = sendPresentation.label;
   const openUsageLimits = useCallback(() => {
+    const scopedProviders =
+      serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers ??
+      props.serverConfig?.providers ??
+      [];
     const report = collectProviderUsageLimits(
       currentModelSelection.instanceId,
-      props.serverConfig?.providers ?? [],
+      scopedProviders,
       props.serverConfig?.usageLimitSources ?? [],
       Date.now(),
       currentModelSelection.model,
@@ -461,7 +467,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     }
     return report !== null;
-  }, [currentModelSelection, props.serverConfig, onShowUsageLimits, gt]);
+  }, [currentModelSelection, props.projectCwd, props.serverConfig, onShowUsageLimits, gt]);
+  const toggleUsageLimits = () => {
+    if (props.usageLimitsOpen) {
+      onShowUsageLimits(null);
+      return;
+    }
+    openUsageLimits();
+  };
 
   const mentionableEnvironments = useMentionableEnvironments();
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
@@ -525,7 +538,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onUsageLimits:
       usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,
     onOpenModelPicker: settingsSheetPresentation.open,
-    onOpenWrapped: () => (navigation as { navigate: (name: string) => void }).navigate("Wrapped"),
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
@@ -1136,6 +1148,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                   : {})}
               />
+              {!isEditorLocked ? (
+                <ComposerUsageRingButton
+                  providerInstanceId={currentModelSelection.instanceId}
+                  model={currentModelSelection.model}
+                  providers={workspaceConfig?.providers ?? props.serverConfig?.providers ?? []}
+                  sources={props.serverConfig?.usageLimitSources}
+                  size={usesLargeControls ? "large" : "regular"}
+                  disabled={isEditorLocked}
+                  onPress={toggleUsageLimits}
+                />
+              ) : null}
               {addingSecret ? (
                 <ComposerAddSecretSheet
                   environmentId={props.environmentId}

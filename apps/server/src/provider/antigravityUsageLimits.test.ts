@@ -128,6 +128,8 @@ describe("Antigravity usage limits", () => {
             id: "gemini-5h",
             kind: "session",
             label: "Session",
+            poolId: "gemini",
+            poolLabel: "Gemini",
             usedPercent: 100,
             resetsAt: "2026-12-02T20:37:12.000Z",
             windowDurationMins: 300,
@@ -136,6 +138,8 @@ describe("Antigravity usage limits", () => {
             id: "gemini-weekly",
             kind: "weekly",
             label: "Weekly",
+            poolId: "gemini",
+            poolLabel: "Gemini",
             usedPercent: expect.closeTo(56.72, 2),
             resetsAt: "2026-12-08T06:54:52.000Z",
             windowDurationMins: 10080,
@@ -144,6 +148,8 @@ describe("Antigravity usage limits", () => {
             id: "3p-5h",
             kind: "session",
             label: "Claude and GPT session",
+            poolId: "3p",
+            poolLabel: "Claude and GPT",
             usedPercent: 0,
             windowDurationMins: 300,
           },
@@ -307,6 +313,56 @@ describe("Antigravity usage limits", () => {
           ["gemini-weekly", "Weekly"],
           ["3p-5h", "Claude and GPT session"],
           ["3p-weekly", "Claude and GPT weekly"],
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("preserves dynamic group metadata and model IDs for future quota pools", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const payload = {
+          ...USAGE_OUTPUT,
+          command: {
+            ...USAGE_OUTPUT.command,
+            data: {
+              groups: [
+                {
+                  id: "future_pool",
+                  name: "Future Model Pool",
+                  description: "Covers future-alpha and future-beta models.",
+                  model_ids: ["future-alpha", "future-beta"],
+                  buckets: [
+                    {
+                      id: "future-5h",
+                      name: "Five Hour Limit Remaining",
+                      window: "5h",
+                      remaining_fraction: 0.75,
+                      reset_time: "2026-12-02T20:37:12Z",
+                      models: ["future-beta", "future-gamma"],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+        const usage = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
+        });
+        const limits = yield* usage.probe;
+        expect(limits.windows).toEqual([
+          {
+            id: "future-5h",
+            kind: "session",
+            label: "Future Model Pool session",
+            poolId: "future_pool",
+            poolLabel: "Future Model Pool",
+            poolDescription: "Covers future-alpha and future-beta models.",
+            modelIds: ["future-alpha", "future-beta", "future-gamma"],
+            usedPercent: 25,
+            resetsAt: "2026-12-02T20:37:12.000Z",
+            windowDurationMins: 300,
+          },
         ]);
       }).pipe(Effect.scoped),
     );

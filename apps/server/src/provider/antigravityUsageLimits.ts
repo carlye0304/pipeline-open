@@ -44,9 +44,12 @@ const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider stat
 const UsageBucket = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.Unknown),
   window: Schema.optional(Schema.String),
   remaining_fraction: Schema.optional(Schema.Number),
   reset_time: Schema.optional(Schema.String),
+  models: Schema.optional(Schema.Array(Schema.String)),
+  model_ids: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const UsageOutput = Schema.Struct({
@@ -56,8 +59,11 @@ const UsageOutput = Schema.Struct({
     data: Schema.Struct({
       groups: Schema.Array(
         Schema.Struct({
+          id: Schema.optional(Schema.String),
           name: Schema.optional(Schema.String),
           description: Schema.optional(Schema.Unknown),
+          models: Schema.optional(Schema.Array(Schema.String)),
+          model_ids: Schema.optional(Schema.Array(Schema.String)),
           buckets: Schema.optional(Schema.Array(UsageBucket)),
         }),
       ),
@@ -114,9 +120,46 @@ function antigravityUsageOutputToLimits(
       },
     };
   }
+  const collectModelIds = (
+    ...lists: ReadonlyArray<ReadonlyArray<string> | undefined>
+  ): ReadonlyArray<string> | undefined => {
+    const ids = [
+      ...new Set(
+        lists
+          .flatMap((list) => list ?? [])
+          .map((entry) => entry.trim())
+          .filter(Boolean),
+      ),
+    ];
+    return ids.length > 0 ? ids : undefined;
+  };
+  const derivePoolId = (
+    groupId: string | undefined,
+    bucketId: string,
+    windowKey: string | undefined,
+    family: string,
+  ): string | undefined => {
+    const trimmedGroupId = groupId?.trim();
+    if (trimmedGroupId) return trimmedGroupId.toLowerCase();
+    if (windowKey && bucketId.endsWith(`-${windowKey}`)) {
+      const prefix = bucketId.slice(0, -(windowKey.length + 1)).trim();
+      if (prefix) return prefix.toLowerCase();
+    }
+    const idPrefix = bucketId.match(/^(.+)-[^-]+$/)?.[1]?.trim();
+    if (idPrefix) return idPrefix.toLowerCase();
+    const fallback = family
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    return fallback || undefined;
+  };
   const windows: ServerProviderUsageWindow[] = [];
   for (const group of groups) {
-    const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
+    const name = group.name?.trim().replace(/\s+models$/i, "");
+    const groupDescription =
+      typeof group.description === "string" && group.description.trim()
+        ? group.description.trim()
+        : undefined;
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
@@ -128,6 +171,21 @@ function antigravityUsageOutputToLimits(
           : bucket.id.startsWith("3p-")
             ? "Claude and GPT"
             : "Antigravity");
+      const poolId = derivePoolId(group.id, bucket.id, bucket.window, family);
+      const bucketDescription =
+        typeof bucket.description === "string" && bucket.description.trim()
+          ? bucket.description.trim()
+          : undefined;
+      const poolDescription =
+        groupDescription && bucketDescription && groupDescription !== bucketDescription
+          ? `${groupDescription} ${bucketDescription}`
+          : (bucketDescription ?? groupDescription);
+      const modelIds = collectModelIds(
+        group.model_ids,
+        group.models,
+        bucket.model_ids,
+        bucket.models,
+      );
       const reset = DateTime.make(bucket.reset_time ?? "");
       // An untouched bucket reports the Unix epoch: its window has not started.
       const resetsAt =
@@ -141,6 +199,10 @@ function antigravityUsageOutputToLimits(
           window && family.toLowerCase() === "gemini"
             ? window.label
             : `${family} ${window?.kind ?? (bucket.name?.trim() || "quota")}`,
+        ...(modelIds ? { modelIds } : {}),
+        ...(poolId ? { poolId } : {}),
+        ...(family ? { poolLabel: family } : {}),
+        ...(poolDescription ? { poolDescription } : {}),
         usedPercent: clampPercent((1 - fraction) * 100),
         ...(resetsAt ? { resetsAt } : {}),
         ...(window ? { windowDurationMins: window.mins } : {}),

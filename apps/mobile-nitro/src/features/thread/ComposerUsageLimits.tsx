@@ -11,6 +11,7 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  selectUsageWindowsForModel,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -107,15 +108,41 @@ export function ComposerUsageLimits(props: {
               {m(msg("This provider does not currently report limits."))}
             </Text>
           ) : null}
-          {accounts.map((account, index) => (
-            <AccountLimits
-              key={account.id}
-              account={account}
-              environmentId={props.threadRef.environmentId}
-              now={now}
-              trailing={index === 0 ? close : null}
-            />
-          ))}
+          {accounts.map((account, index) => {
+            const matchedProvider = account.instanceId
+              ? picks.config?.providers.find((entry) => entry.instanceId === account.instanceId)
+              : undefined;
+            const selectedPool = selectUsageWindowsForModel({
+              driver: account.driver,
+              windows: account.limits.windows,
+              models: matchedProvider?.models,
+              model: picks.selection?.model ?? null,
+            });
+            const scopedAccount: Account =
+              selectedPool.windows.length > 0
+                ? {
+                    ...account,
+                    ...(selectedPool.hasMultiplePools && selectedPool.poolLabel
+                      ? {
+                          plan: [account.plan, selectedPool.poolLabel].filter(Boolean).join(" · "),
+                        }
+                      : {}),
+                    limits: {
+                      ...account.limits,
+                      windows: [...selectedPool.windows, ...selectedPool.extraWindows],
+                    },
+                  }
+                : account;
+            return (
+              <AccountLimits
+                key={account.id}
+                account={scopedAccount}
+                environmentId={props.threadRef.environmentId}
+                now={now}
+                trailing={index === 0 ? close : null}
+              />
+            );
+          })}
           {report?.notices.map((notice) => (
             <Text
               key={notice}

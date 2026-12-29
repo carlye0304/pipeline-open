@@ -106,6 +106,43 @@ describe("codexRateLimitsToLimits", () => {
       },
     ]);
   });
+
+  it("extracts credit balances and named model-scoped rate-limit buckets", () => {
+    const result = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        primary: { usedPercent: 13, windowDurationMins: 300 },
+        secondary: { usedPercent: 2, windowDurationMins: 10080 },
+        credits: { balance: "30,728", hasCredits: true, unlimited: false },
+      },
+      rateLimitsByLimitId: {
+        codex: {
+          limitId: "codex",
+          primary: { usedPercent: 13, windowDurationMins: 300 },
+          secondary: { usedPercent: 2, windowDurationMins: 10080 },
+          credits: { balance: "30,728", hasCredits: true, unlimited: false },
+        },
+        codex_bengalfox: {
+          limitId: "codex_bengalfox",
+          limitName: "GPT-5.3-Codex-Spark",
+          normalModelSlug: "gpt-5.3-codex-spark",
+          primary: { usedPercent: 40, windowDurationMins: 300 },
+        },
+      },
+    });
+    expect(result.credits).toEqual({ balance: "30,728" });
+    expect(result.windows).toContainEqual({
+      id: "codex_bengalfox:primary",
+      kind: "session",
+      label: "GPT-5.3-Codex-Spark session",
+      poolId: "codex_bengalfox",
+      poolLabel: "GPT-5.3-Codex-Spark",
+      modelIds: ["gpt-5.3-codex-spark"],
+      usedPercent: 40,
+      windowDurationMins: 300,
+    });
+  });
 });
 
 describe("codexRateLimitsToUpdate", () => {

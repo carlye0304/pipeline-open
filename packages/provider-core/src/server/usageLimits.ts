@@ -117,6 +117,15 @@ export function applyUsageLimitsUpdate(input: {
       ...(window.windowDurationMins === undefined && existing?.windowDurationMins !== undefined
         ? { windowDurationMins: existing.windowDurationMins }
         : {}),
+      ...(window.poolId === undefined && existing?.poolId !== undefined
+        ? { poolId: existing.poolId }
+        : {}),
+      ...(window.poolLabel === undefined && existing?.poolLabel !== undefined
+        ? { poolLabel: existing.poolLabel }
+        : {}),
+      ...(window.poolDescription === undefined && existing?.poolDescription !== undefined
+        ? { poolDescription: existing.poolDescription }
+        : {}),
     };
     if (existing === undefined || !usageWindowEquals(existing, next)) {
       updateTimes.set(next, input.checkedAt);
@@ -134,6 +143,7 @@ export function applyUsageLimitsUpdate(input: {
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
     ...limits,
+    ...(previous?.credits !== undefined ? { credits: previous.credits } : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
@@ -157,6 +167,9 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
         b.providerIds !== undefined &&
         a.providerIds.length === b.providerIds.length &&
         a.providerIds.every((id, index) => id === b.providerIds?.[index]))) &&
+    a.poolId === b.poolId &&
+    a.poolLabel === b.poolLabel &&
+    a.poolDescription === b.poolDescription &&
     a.resetsAt === b.resetsAt &&
     a.windowDurationMins === b.windowDurationMins
   );

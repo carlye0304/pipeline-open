@@ -17,6 +17,12 @@ export const ServerProviderUsageWindow = Schema.Struct({
   /** When present, this limit applies only to these provider model IDs. */
   modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   providerIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Stable quota pool id when a provider meters model families in separate pools. */
+  poolId: Schema.optional(TrimmedNonEmptyString),
+  /** Human-readable quota pool name reported by the provider (e.g. "Gemini", "Claude and GPT"). */
+  poolLabel: Schema.optional(TrimmedNonEmptyString),
+  /** Optional upstream description of the pool (may name included models/families). */
+  poolDescription: Schema.optional(TrimmedNonEmptyString),
   usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   resetsAt: Schema.optional(IsoDateTime),
   /** The account keeps working past this limit, at extra cost. */
@@ -45,6 +51,12 @@ export const ServerProviderResetCredits = Schema.Struct({
 });
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 
+export const ServerProviderUsageCredits = Schema.Struct({
+  balance: Schema.optional(TrimmedNonEmptyString),
+  unlimited: Schema.optional(Schema.Boolean),
+});
+export type ServerProviderUsageCredits = typeof ServerProviderUsageCredits.Type;
+
 /** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
 export const ServerProviderUsageLimits = Schema.Struct({
   checkedAt: IsoDateTime,
@@ -52,6 +64,7 @@ export const ServerProviderUsageLimits = Schema.Struct({
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
+  credits: Schema.optional(ServerProviderUsageCredits),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   externalUsage: Schema.optional(
     Schema.Struct({

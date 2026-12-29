@@ -20,7 +20,9 @@ import {
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
+  resolveComposerUsageLimits,
   resolveNewThreadModelSelection,
+  selectUsageWindowsForModel,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
@@ -1363,5 +1365,432 @@ describe("external usage links", () => {
     const presentations = managed({ status });
     expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
     expect(collectLimitNotices(presentations)).toHaveLength(notices);
+  });
+});
+
+describe("resolveComposerUsageLimits and automatic model-to-pool matching", () => {
+  const checkedAt = "2026-09-03T11:00:00.000Z";
+  const fiveHour = {
+    id: "primary",
+    kind: "session" as const,
+    label: "Session",
+    usedPercent: 13,
+    windowDurationMins: 300,
+    resetsAt: "2026-09-03T14:00:00.000Z",
+  };
+  const weekly = {
+    id: "secondary",
+    kind: "weekly" as const,
+    label: "Weekly",
+    usedPercent: 2,
+    windowDurationMins: 7 * 24 * 60,
+    resetsAt: "2026-09-08T12:00:00.000Z",
+  };
+  const monthly = {
+    id: "monthly",
+    kind: "monthly" as const,
+    label: "Monthly",
+    usedPercent: 35,
+    resetsAt: "2026-10-01T00:00:00.000Z",
+  };
+
+  it("uses dual-segment mode when a 5-hour limit pairs with a weekly limit, and single-segment without 5-hour", () => {
+    const codexDual = provider({
+      auth: { status: "authenticated", label: "Your Plus plan" },
+      usageLimits: {
+        checkedAt,
+        windows: [fiveHour, weekly],
+        credits: { balance: "30,728" },
+      },
+    });
+    const dual = resolveComposerUsageLimits({
+      providerInstanceId: codexDual.instanceId,
+      model: "gpt-6.3-astra",
+      providers: [codexDual],
+      sources: [],
+      now,
+    });
+    expect(dual).toMatchObject({
+      mode: "dual",
+      sourceKind: "plan",
+      sourceName: "Your Plus plan",
+      credits: { balance: "30,728" },
+      primary: { id: "primary", remainingPercent: 87 },
+      secondary: { id: "secondary", remainingPercent: 98 },
+      hasMultiplePools: false,
+    });
+
+    const codexMonthlyOnly = provider({
+      auth: { status: "authenticated", label: "Free plan" },
+      usageLimits: {
+        checkedAt,
+        windows: [monthly],
+      },
+    });
+    const single = resolveComposerUsageLimits({
+      providerInstanceId: codexMonthlyOnly.instanceId,
+      model: "gpt-6-luna",
+      providers: [codexMonthlyOnly],
+      sources: [],
+      now,
+    });
+    expect(single).toMatchObject({
+      mode: "single",
+      primary: { id: "monthly", remainingPercent: 65 },
+      secondary: null,
+    });
+  });
+
+  it("automatically matches Antigravity models (including future pools, catch-all 3P, aliases, and sibling codenames) without hardcoding", () => {
+    const antigravity = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini 4 Neon",
+          isCustom: false,
+          aliases: ["antigravity-default"],
+          capabilities: null,
+        },
+        {
+          slug: "orchestrator-neon",
+          name: "Orchestrator (Neon)",
+          isCustom: false,
+          capabilities: null,
+        },
+        {
+          slug: "claude-opus-5-6",
+          name: "Claude Opus 5.6",
+          isCustom: false,
+          capabilities: null,
+        },
+        {
+          slug: "deepseek-v4",
+          name: "DeepSeek V4",
+          isCustom: false,
+          capabilities: null,
+        },
+        {
+          slug: "kimi-k3",
+          name: "Kimi K3",
+          isCustom: false,
+          capabilities: null,
+        },
+      ],
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Session",
+            poolId: "gemini",
+            poolLabel: "Gemini",
+            usedPercent: 20,
+            windowDurationMins: 300,
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Weekly",
+            poolId: "gemini",
+            poolLabel: "Gemini",
+            usedPercent: 10,
+            windowDurationMins: 10080,
+          },
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT session",
+            poolId: "3p",
+            poolLabel: "Claude and GPT",
+            usedPercent: 60,
+            windowDurationMins: 300,
+          },
+          {
+            id: "deepseek-5h",
+            kind: "session",
+            label: "DeepSeek session",
+            poolId: "deepseek",
+            poolLabel: "DeepSeek",
+            usedPercent: 5,
+            windowDurationMins: 300,
+          },
+          {
+            id: "deepseek-weekly",
+            kind: "weekly",
+            label: "DeepSeek weekly",
+            poolId: "deepseek",
+            poolLabel: "DeepSeek",
+            usedPercent: 15,
+            windowDurationMins: 10080,
+          },
+        ],
+      },
+    });
+
+    const neon = resolveComposerUsageLimits({
+      providerInstanceId: antigravity.instanceId,
+      model: "antigravity-default",
+      providers: [antigravity],
+      sources: [],
+      now,
+    });
+    expect(neon).toMatchObject({
+      mode: "dual",
+      poolId: "gemini",
+      poolLabel: "Gemini",
+      hasMultiplePools: true,
+      primary: { id: "gemini-5h", remainingPercent: 80 },
+      secondary: { id: "gemini-weekly", remainingPercent: 90 },
+    });
+
+    const orchestrator = resolveComposerUsageLimits({
+      providerInstanceId: antigravity.instanceId,
+      model: "orchestrator-neon",
+      providers: [antigravity],
+      sources: [],
+      now,
+    });
+    expect(orchestrator?.poolId).toBe("gemini");
+
+    const claude3p = resolveComposerUsageLimits({
+      providerInstanceId: antigravity.instanceId,
+      model: "claude-opus-5-6",
+      providers: [antigravity],
+      sources: [],
+      now,
+    });
+    // Single bucket in 3P pool falls back cleanly to single-segment ring.
+    expect(claude3p).toMatchObject({
+      mode: "single",
+      poolId: "3p",
+      poolLabel: "Claude and GPT",
+      primary: { id: "3p-5h", remainingPercent: 40 },
+      secondary: null,
+    });
+
+    // Future provider group matches automatically by name/id tokens.
+    const deepseek = resolveComposerUsageLimits({
+      providerInstanceId: antigravity.instanceId,
+      model: "deepseek-v4",
+      providers: [antigravity],
+      sources: [],
+      now,
+    });
+    expect(deepseek).toMatchObject({
+      mode: "dual",
+      poolId: "deepseek",
+      poolLabel: "DeepSeek",
+      primary: { id: "deepseek-5h", remainingPercent: 95 },
+      secondary: { id: "deepseek-weekly", remainingPercent: 85 },
+    });
+
+    // Unlisted third-party model falls into the 3P catch-all pool automatically.
+    const kimi = resolveComposerUsageLimits({
+      providerInstanceId: antigravity.instanceId,
+      model: "kimi-k3",
+      providers: [antigravity],
+      sources: [],
+      now,
+    });
+    expect(kimi?.poolId).toBe("3p");
+  });
+
+  it("switches Claude model-scoped weekly windows and picks the tightest weekly window for the dual ring", () => {
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claude"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "Session",
+            usedPercent: 25,
+            windowDurationMins: 300,
+          },
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 20,
+            windowDurationMins: 10080,
+          },
+          {
+            id: "seven_day_fable",
+            kind: "weekly",
+            label: "Fable",
+            usedPercent: 82,
+            windowDurationMins: 10080,
+          },
+          {
+            id: "seven_day_sonnet",
+            kind: "weekly",
+            label: "Sonnet",
+            usedPercent: 10,
+            windowDurationMins: 10080,
+          },
+          { id: "monthly_spend", kind: "monthly", label: "Monthly spend", usedPercent: 45 },
+        ],
+      },
+    });
+    const fable = resolveComposerUsageLimits({
+      providerInstanceId: claude.instanceId,
+      model: "claude-fable-5-2",
+      providers: [claude],
+      sources: [],
+      now,
+    });
+    expect(fable?.windows.map((w) => w.id)).toEqual(["five_hour", "seven_day", "seven_day_fable"]);
+    expect(fable?.extraWindows.map((w) => w.id)).toEqual(["monthly_spend"]);
+    expect(fable).toMatchObject({
+      mode: "dual",
+      primary: { id: "five_hour", remainingPercent: 75 },
+      secondary: { id: "seven_day_fable", remainingPercent: 18 },
+      tone: "warning",
+    });
+
+    const sonnet = resolveComposerUsageLimits({
+      providerInstanceId: claude.instanceId,
+      model: "claude-sonnet-5-6",
+      providers: [claude],
+      sources: [],
+      now,
+    });
+    expect(sonnet?.windows.map((w) => w.id)).toEqual([
+      "five_hour",
+      "seven_day",
+      "seven_day_sonnet",
+    ]);
+    expect(sonnet?.secondary?.id).toBe("seven_day");
+  });
+
+  it("matches Cursor Cursor-Models vs Other-Models and OpenCode Go vs Console budgets dynamically", () => {
+    const cursor = provider({
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { id: "totalPercentUsed", kind: "monthly", label: "Overall", usedPercent: 50 },
+          { id: "autoPercentUsed", kind: "monthly", label: "Cursor Models", usedPercent: 15 },
+          { id: "apiPercentUsed", kind: "monthly", label: "Other Models", usedPercent: 80 },
+        ],
+      },
+    });
+    expect(
+      resolveComposerUsageLimits({
+        providerInstanceId: cursor.instanceId,
+        model: "composer-2.5",
+        providers: [cursor],
+        sources: [],
+        now,
+      }),
+    ).toMatchObject({
+      mode: "single",
+      poolId: "auto",
+      primary: { id: "autoPercentUsed", remainingPercent: 85 },
+    });
+    expect(
+      resolveComposerUsageLimits({
+        providerInstanceId: cursor.instanceId,
+        model: "qwen-3-coder",
+        providers: [cursor],
+        sources: [],
+        now,
+      }),
+    ).toMatchObject({
+      mode: "single",
+      poolId: "api",
+      primary: { id: "apiPercentUsed", remainingPercent: 20 },
+    });
+
+    const opencode = provider({
+      instanceId: ProviderInstanceId.make("opencode"),
+      driver: ProviderDriverKind.make("opencode"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "go_rolling",
+            kind: "session",
+            label: "Go session",
+            poolId: "opencode-go",
+            poolLabel: "OpenCode Go",
+            usedPercent: 10,
+            windowDurationMins: 300,
+          },
+          {
+            id: "go_weekly",
+            kind: "weekly",
+            label: "Go weekly",
+            poolId: "opencode-go",
+            poolLabel: "OpenCode Go",
+            usedPercent: 30,
+            windowDurationMins: 10080,
+          },
+          {
+            id: "budget_a",
+            kind: "other",
+            label: "Model A budget",
+            modelIds: ["opencode/a"],
+            usedPercent: 70,
+          },
+        ],
+      },
+    });
+    expect(
+      resolveComposerUsageLimits({
+        providerInstanceId: opencode.instanceId,
+        model: "opencode-go/big-pickle",
+        providers: [opencode],
+        sources: [],
+        now,
+      }),
+    ).toMatchObject({
+      mode: "dual",
+      poolId: "opencode-go",
+      primary: { id: "go_rolling", remainingPercent: 90 },
+      secondary: { id: "go_weekly", remainingPercent: 70 },
+    });
+    expect(
+      resolveComposerUsageLimits({
+        providerInstanceId: opencode.instanceId,
+        model: "opencode/a",
+        providers: [opencode],
+        sources: [],
+        now,
+      }),
+    ).toMatchObject({
+      mode: "single",
+      primary: { id: "budget_a", remainingPercent: 30 },
+    });
+  });
+
+  it("matches Codex model-specific buckets automatically via normalModelSlug or limitName", () => {
+    const selected = selectUsageWindowsForModel({
+      driver: ProviderDriverKind.make("codex"),
+      model: "gpt-5.3-codex-spark",
+      windows: [
+        fiveHour,
+        weekly,
+        {
+          id: "codex_bengalfox:primary",
+          kind: "session",
+          label: "GPT-5.3-Codex-Spark session",
+          poolId: "codex_bengalfox",
+          poolLabel: "GPT-5.3-Codex-Spark",
+          modelIds: ["gpt-5.3-codex-spark"],
+          usedPercent: 40,
+          windowDurationMins: 300,
+        },
+      ],
+    });
+    expect(selected.poolId).toBe("codex_bengalfox");
+    expect(selected.windows.map((w) => w.id)).toEqual(["codex_bengalfox:primary"]);
   });
 });

@@ -10,6 +10,8 @@ import type { M } from "gt-i18n";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   collectLimitNotices as collectLimitNoticesWith,
+  type ComposerUsageLimitsSummary,
+  type ComposerUsageWindowItem,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
   type LimitPresentations,
@@ -189,4 +191,96 @@ export function formatResetsIn(
   }
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
   return resolve(msg`resets in ${{ duration }}`);
+}
+
+/** Codex-style concise label for a window inside the composer usage popover. @public */
+export function composerUsageWindowLabel(
+  window: Pick<ComposerUsageWindowItem, "id" | "kind" | "label" | "windowDurationMins">,
+  poolLabel: string | null,
+  resolve: M = mSource,
+): string {
+  const normalized = window.label.trim().toLowerCase();
+  const poolPrefix = poolLabel?.trim().toLowerCase();
+  const withoutPool =
+    poolPrefix && normalized.startsWith(`${poolPrefix} `)
+      ? normalized.slice(poolPrefix.length + 1).trim()
+      : normalized;
+
+  if (window.kind === "session") {
+    if (
+      window.windowDurationMins === 300 ||
+      withoutPool === "session" ||
+      withoutPool === "go session" ||
+      withoutPool === "5-hour limit"
+    ) {
+      return resolve(msg("5-hour limit"));
+    }
+    if (withoutPool.endsWith(" session")) {
+      return resolve(msg("5-hour limit"));
+    }
+    return window.label;
+  }
+
+  if (window.kind === "weekly") {
+    if (
+      withoutPool === "weekly" ||
+      withoutPool === "go weekly" ||
+      withoutPool === "weekly limit" ||
+      window.id === "seven_day" ||
+      window.id === "secondary" ||
+      window.id.endsWith(":secondary")
+    ) {
+      return resolve(msg("Weekly limit"));
+    }
+    if (window.id.startsWith("seven_day_")) {
+      return resolve(msg`${{ model: window.label }} weekly`);
+    }
+    if (withoutPool.endsWith(" weekly")) {
+      return resolve(msg("Weekly limit"));
+    }
+    return window.label;
+  }
+
+  if (window.kind === "monthly") {
+    if (
+      withoutPool === "monthly" ||
+      withoutPool === "go monthly" ||
+      withoutPool === "monthly limit"
+    ) {
+      return resolve(msg("Monthly limit"));
+    }
+    if (window.id === "monthly_spend") {
+      return resolve(msg("Extra usage"));
+    }
+    if (window.id === "individual") {
+      return resolve(msg("Monthly credit limit"));
+    }
+    const cursorCopy = CURSOR_USAGE_WINDOW_COPY[window.id];
+    if (cursorCopy) {
+      return resolve(cursorCopy.label);
+    }
+    return window.label;
+  }
+
+  return window.label;
+}
+
+/** Codex-style usage source header for the composer usage popover. @public */
+export function composerUsageSourceLabel(
+  summary: Pick<ComposerUsageLimitsSummary, "sourceKind" | "sourceName" | "accountCount">,
+  resolve: M = mSource,
+): string {
+  if (summary.sourceKind === "hub" && summary.accountCount > 1) {
+    const count = summary.accountCount;
+    return resolve(
+      msg`Usage source: ${{ source: summary.sourceName }} · ${plural(
+        { count },
+        {
+          one: part`${{ count }} account`,
+          other: part`${{ count }} accounts`,
+        },
+      )}`,
+    );
+  }
+  return resolve(msg`Usage source: ${{ source: summary.sourceName }}`);
 }
