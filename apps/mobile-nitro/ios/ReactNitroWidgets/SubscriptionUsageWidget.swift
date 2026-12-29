@@ -185,7 +185,7 @@ private struct SubscriptionUsageWidgetView: View {
     ]
 
     let deepLinkURL = props?.url.flatMap(URL.init(string:))
-      ?? URL(string: "\(WidgetAppGroup.urlScheme)://")
+      ?? URL(string: "\(WidgetAppGroup.urlScheme)://settings/usage")
 
     let content = VStack(alignment: .leading, spacing: accessory || dense ? 2 : 6) {
       if providers.isEmpty {

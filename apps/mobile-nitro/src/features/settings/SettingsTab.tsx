@@ -13,6 +13,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
+import { UsageScreen } from "../usage/UsageScreen.tsx";
 import {
   AboutScreen,
   ClientStorageScreen,
@@ -510,6 +511,12 @@ export function SettingsTab() {
         component={IssuesScreen}
         getId={() => "OverflowIssues"}
         options={{ title: m(msg({ context: "screen title, list of issues" })`Issues`) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowUsage"
+        component={UsageScreen}
+        getId={() => "OverflowUsage"}
+        options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
       />
       {detailScreens(m)}
     </SettingsStack.Navigator>

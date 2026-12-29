@@ -226,7 +226,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`unarchive`,
   ],
   SettingsProviderAccounts: [
-    msg("Show usage limits"),
+    msg("Show in Usage"),
     msg("Native sessions"),
     msg("Automatic updates"),
     msg("Status checks"),

@@ -10,6 +10,7 @@ import { installCommandPaletteCommands } from "./commandPaletteCommands";
 const keybindings = compileResolvedKeybindingsConfig([
   { key: "mod+k", command: "commandPalette.toggle" },
   { key: "mod+alt+shift+t", command: "themeEditor.toggle" },
+  { key: "mod+u", command: "usage.open" },
 ]);
 
 function MountedPalette() {

@@ -430,6 +430,11 @@ export type SettingsRoutes = {
   OverflowChats: undefined;
   OverflowPullRequests: undefined;
   OverflowIssues: undefined;
+  OverflowUsage: undefined;
+};
+
+export type UsageRoutes = {
+  Usage: undefined;
 };
 
 /** The Chats, PRs, and Issues tabs' stacks: their root screen, then the details they push. */
@@ -443,5 +448,6 @@ export type TabRoutes = {
   Chats: undefined;
   PullRequests: undefined;
   IssuesTab: undefined;
+  UsageTab: undefined;
   SettingsTab: undefined;
 };

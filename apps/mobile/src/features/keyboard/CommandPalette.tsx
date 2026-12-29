@@ -109,6 +109,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   appearance: "paintbrush",
   toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
+  usage: "chart.bar.xaxis",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",
@@ -398,6 +399,13 @@ export function CommandPalette(props: {
         title: gt`MCP servers`,
         searchTerms: ["tools", "mcp", "sign in", "oauth"],
         run: () => openSettings(navigation, "SettingsTools"),
+      },
+      {
+        key: "usage",
+        kind: "action",
+        title: gt({ context: "command, opens usage settings" })`Usage`,
+        searchTerms: ["limits", "accounts", "quota"],
+        run: () => openSettings(navigation, "SettingsUsage"),
       },
       {
         key: "archive",

@@ -73,9 +73,9 @@ describe("new task flow state", () => {
       columns: true,
       check: { thread: () => true, pullRequest: () => true, issue: () => true },
     };
-    const otherTab = workspaceTabNavigationState(chats, "workflows", selections, columns);
-    pruneNewTaskFlowStates(otherTab);
-    const back = workspaceTabNavigationState(otherTab, "threads", selections, columns);
+    const usage = workspaceTabNavigationState(chats, "usage", selections, columns);
+    pruneNewTaskFlowStates(usage);
+    const back = workspaceTabNavigationState(usage, "threads", selections, columns);
     pruneNewTaskFlowStates(back);
 
     expect(back.routes.map((shown) => shown.key)).toContain("route-new");

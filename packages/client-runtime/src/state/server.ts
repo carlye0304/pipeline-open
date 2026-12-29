@@ -19,9 +19,15 @@ import {
 } from "@t3tools/contracts/server";
 import {
   SERVER_SETTINGS_DEFAULTS_DIGEST,
+  resolveProviderInstanceEnabled,
   canReclaimDatabase,
   shouldRecommendDatabaseCompaction,
 } from "@t3tools/contracts/settings";
+import {
+  USAGE_CONTRACT_VERSION,
+  UsageSummary,
+  type UsageSummaryInput,
+} from "@t3tools/contracts/usage";
 import {
   applyWorkflowRunsUpdate,
   type WorkflowRunsAboutInput,
@@ -57,7 +63,10 @@ import {
   createRuntimeCommand,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
 import {
   allWorkflowRunNodes,
@@ -244,6 +253,20 @@ export function mergeIncrementalDiagnosticsBuckets<
     }
   }
   return merged;
+}
+
+export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
+  if (
+    reply.notModified !== true ||
+    base === null ||
+    reply.revision === undefined ||
+    base.revision !== reply.revision
+  ) {
+    return reply;
+  }
+  const hydrated = { ...reply, buckets: base.buckets };
+  delete hydrated.notModified;
+  return hydrated;
 }
 
 export type ServerUpdateStage = "downloading" | "installing" | "resuming";
@@ -970,6 +993,35 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
   );
 });
 
+const USAGE_STALE_TIME_MS = 2 * 60_000;
+const USAGE_IDLE_TTL_MS = 30 * 60_000;
+const USAGE_MAX_STALE_MS = 60_000;
+
+const baseUsageSummaryPersistence = persistQuery(UsageSummary);
+const isHourlyUsagePersistenceKey = (key: string) => key.includes('"resolution":"hour"');
+const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
+  load: (environmentId, key) =>
+    isHourlyUsagePersistenceKey(key)
+      ? Effect.succeedNone
+      : baseUsageSummaryPersistence
+          .load(environmentId, key)
+          .pipe(
+            Effect.map(
+              Option.filter(
+                (summary) =>
+                  summary.contractVersion === USAGE_CONTRACT_VERSION &&
+                  summary.notModified !== true,
+              ),
+            ),
+          ),
+  save: (environmentId, key, value) =>
+    isHourlyUsagePersistenceKey(key) ||
+    value.notModified === true ||
+    value.sources.some((source) => source.refreshing === true)
+      ? Effect.void
+      : baseUsageSummaryPersistence.save(environmentId, key, value),
+};
+
 const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
 
 /**
@@ -1017,6 +1069,14 @@ export function createServerEnvironmentAtoms<R, E>(
 ) {
   const configScheduler = createAtomCommandScheduler();
   const updateScheduler = createAtomCommandScheduler();
+  // A manual Refresh holds its own query's reads until new rates land, then forces them past the
+  // server's scan reuse until it settles. Reads of other windows or registries are untouched.
+  const usageRefreshes = new WeakMap<
+    AtomRegistry.AtomRegistry,
+    Map<string, { readonly ready: Deferred.Deferred<boolean>; readonly done: Promise<void> }>
+  >();
+  const usageRefreshKey = (environmentId: EnvironmentId, input: UsageSummaryInput) =>
+    JSON.stringify([environmentId, input]);
   const configConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
@@ -1178,6 +1238,55 @@ export function createServerEnvironmentAtoms<R, E>(
   const threadGroupsEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(settingsValueAtom(environmentId))?.threadGroupsEnabled === true).pipe(
       Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
+    ),
+  );
+  const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
+      // Only changed prices should trigger another transcript scan. Settings
+      // snapshots can recreate the same mapping in a different property order.
+      return JSON.stringify(
+        Object.keys(overrides)
+          .sort()
+          .map((model) => {
+            const price = overrides[model]!;
+            return [
+              model,
+              price.inputCostPerMillionTokens,
+              price.outputCostPerMillionTokens,
+              price.cacheReadCostPerMillionTokens,
+              price.cacheWriteCostPerMillionTokens,
+            ];
+          }),
+      );
+    }).pipe(Atom.withLabel(`environment-data:server:usage-prices:${environmentId}`)),
+  );
+  const usageScanSettingsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const settings = get(settingsValueAtom(environmentId));
+      const aliases = settings?.usageModelAliases ?? {};
+      const instances = settings?.providerInstances ?? {};
+      return JSON.stringify([
+        get(usagePricesAtom(environmentId)),
+        Object.keys(aliases)
+          .sort()
+          .map((model) => [model, aliases[model]]),
+        // The server scans only enabled instances whose usage access is allowed.
+        Object.entries(instances)
+          .map(([id, instance]) => [
+            id,
+            resolveProviderInstanceEnabled(instance),
+            instance.usageAccess,
+          ])
+          .sort(([a], [b]) => String(a).localeCompare(String(b))),
+      ]);
+    }).pipe(Atom.withLabel(`environment-data:server:usage-scan-settings:${environmentId}`)),
+  );
+  // Settings snapshots rebuild the filter object; only a changed filter should touch the Usage tab.
+  const usageModelFilterAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(settingsValueAtom(environmentId))?.usageModelFilter).pipe(
+      Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+      Atom.withLabel(`environment-data:server:usage-model-filter:${environmentId}`),
     ),
   );
   const providersValueAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -1468,6 +1577,7 @@ export function createServerEnvironmentAtoms<R, E>(
     settingsValueAtom,
     hiddenThreadTagsAtom,
     threadGroupsEnabledAtom,
+    usageModelFilterAtom,
     providersValueAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -1679,6 +1789,76 @@ export function createServerEnvironmentAtoms<R, E>(
     homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
+    }),
+    // A cold transcript scan is measured in seconds, so persist settled daily summaries
+    // locally and keep results warm across window switches and revisits. Automatic reads
+    // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
+    usageSummary: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:server:usage-summary",
+      persistence: usageSummaryPersistence,
+      staleTimeMs: USAGE_STALE_TIME_MS,
+      idleTtlMs: USAGE_IDLE_TTL_MS,
+      refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+        usageScanSettingsAtom(environmentId),
+      execute: Effect.fn("serverEnvironment.usageSummary")(function* (
+        input: UsageSummaryInput,
+        emit: (value: UsageSummary) => Effect.Effect<void>,
+        previous: Option.Option<UsageSummary>,
+      ) {
+        const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+        const hold = usageRefreshes
+          .get(yield* AtomRegistry.AtomRegistry)
+          ?.get(usageRefreshKey(target.environmentId, input));
+        const forced = hold === undefined ? false : yield* Deferred.await(hold.ready);
+        const { maxStaleMs: requestedMaxStaleMs, ...baseInput } = input;
+        const readBaseInput: UsageSummaryInput = forced
+          ? baseInput
+          : { ...baseInput, maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS };
+        const followUpBaseInput: UsageSummaryInput = forced
+          ? { ...baseInput, awaitRefresh: true }
+          : {
+              ...baseInput,
+              awaitRefresh: true,
+              maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS,
+            };
+        const settled = (summary: UsageSummary) =>
+          !summary.sources.some((source) => source.refreshing === true);
+        let base: UsageSummary | null = Option.getOrNull(previous);
+        if (base === null && !forced) {
+          const provisional = yield* request(WS_METHODS.serverGetUsageSummary, {
+            ...input,
+            provisional: true,
+          }).pipe(Effect.option);
+          if (Option.isSome(provisional)) {
+            if (settled(provisional.value)) return provisional.value;
+            yield* emit(provisional.value);
+            base = provisional.value;
+          }
+        }
+        const readInput: UsageSummaryInput =
+          readBaseInput.ifRevision !== undefined || base?.revision === undefined
+            ? readBaseInput
+            : { ...readBaseInput, ifRevision: base.revision };
+        const summary = hydrateUsageSummary(
+          yield* request(WS_METHODS.serverGetUsageSummary, readInput),
+          base,
+        );
+        if (settled(summary)) return summary;
+        yield* emit(summary);
+        const refreshInput: UsageSummaryInput =
+          followUpBaseInput.ifRevision !== undefined || summary.revision === undefined
+            ? followUpBaseInput
+            : { ...followUpBaseInput, ifRevision: summary.revision };
+        return yield* request(WS_METHODS.serverGetUsageSummary, refreshInput).pipe(
+          Effect.map((reply) => hydrateUsageSummary(reply, summary)),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not refresh slow usage sources.").pipe(
+              Effect.annotateLogs({ ...safeErrorLogAttributes(error) }),
+              Effect.as(summary),
+            ),
+          ),
+        );
+      }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
@@ -2064,6 +2244,49 @@ export function createServerEnvironmentAtoms<R, E>(
         mode: "singleFlight",
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
+      },
+    }),
+    /**
+     * Runs one manual Refresh of a Usage query. Its reads wait until `run` calls `ready`, then
+     * skip provisional and reused scans when `ready(true)` until `run` ends. A Refresh of a held
+     * query joins it.
+     */
+    async holdUsageSummary(
+      registry: AtomRegistry.AtomRegistry,
+      target: { readonly environmentId: EnvironmentId; readonly input: UsageSummaryInput },
+      run: (ready: (forced: boolean) => void) => Promise<void>,
+    ): Promise<void> {
+      let holds = usageRefreshes.get(registry);
+      if (holds === undefined) {
+        holds = new Map();
+        usageRefreshes.set(registry, holds);
+      }
+      const key = usageRefreshKey(target.environmentId, target.input);
+      const existing = holds.get(key);
+      if (existing !== undefined) return existing.done;
+      const ready = Deferred.makeUnsafe<boolean>();
+      let resolveDone = () => {};
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      const hold = { ready, done };
+      holds.set(key, hold);
+      try {
+        await run((forced) => {
+          Deferred.doneUnsafe(ready, Exit.succeed(forced));
+        });
+      } finally {
+        if (holds.get(key) === hold) holds.delete(key);
+        Deferred.doneUnsafe(ready, Exit.succeed(false));
+        resolveDone();
+      }
+    },
+    refreshUsageRates: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:refresh-usage-rates",
+      tag: WS_METHODS.serverRefreshUsageRates,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
       },
     }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {

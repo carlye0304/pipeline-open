@@ -86,23 +86,9 @@ const withRetiredSettings = (document: ManagedPolicyDocument): ManagedPolicyDocu
     linkedEnvironmentsEnabled: links,
     mcpGatewayEnabled: gateway,
     simlockDeviceHostsEnabled: simlock,
-    usageHistoryRetentionDays: usageHistory,
-    usageModelAliases: usageAliases,
-    usageModelFilter: usageFilter,
-    usagePriceOverrides: usagePrices,
     ...settings
   } = document.settings ?? {};
-  if (
-    links === undefined &&
-    gateway === undefined &&
-    simlock === undefined &&
-    usageHistory === undefined &&
-    usageAliases === undefined &&
-    usageFilter === undefined &&
-    usagePrices === undefined
-  ) {
-    return document;
-  }
+  if (links === undefined && gateway === undefined && simlock === undefined) return document;
   const lockedOff = (entry: typeof links) => entry?.locked === true && entry.value === false;
   const limits = {
     ...(lockedOff(links) ? { linkedEnvironments: false } : {}),

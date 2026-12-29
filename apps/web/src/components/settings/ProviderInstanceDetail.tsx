@@ -614,7 +614,7 @@ export function ProviderInstanceDetail({
           <SettingsRow
             title={
               <>
-                <T>Show usage limits</T>
+                <T>Show in Usage</T>
                 <SaveMark status={usageSave.status} />
               </>
             }
@@ -628,7 +628,7 @@ export function ProviderInstanceDetail({
                     onUpdate({ ...instance, usageAccess: checked ? "allowed" : "denied" }),
                   )
                 }
-                aria-label={gt`Show usage limits for ${{ provider: name }}`}
+                aria-label={gt`Show ${{ provider: name }} in Usage`}
               />
             }
           />

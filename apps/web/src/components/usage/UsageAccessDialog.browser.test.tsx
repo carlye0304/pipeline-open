@@ -31,7 +31,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
-import { UsageAccessDialog } from "./UsageAccessDialog";
+import { UsageAccessQuestion } from "./UsageAccessDialog";
 
 const environmentId = EnvironmentId.make("primary");
 const prompt = (driver: string): UsageAccessPrompt => ({
@@ -46,16 +46,13 @@ it("says what each agent's access reads and saves only the agents left on", asyn
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   await using screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
-      <UsageAccessDialog
-        prompts={[prompt("claudeAgent"), prompt("opencode")]}
-        onOpenChange={() => {}}
-      />
+      <UsageAccessQuestion prompts={[prompt("claudeAgent"), prompt("codex")]} />
     </RegistryContext.Provider>,
   );
-  await expect.element(screen.getByText("Account sign-in")).toBeVisible();
-  await expect.element(screen.getByText("Go key", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Session history and sign-in")).toBeVisible();
+  await expect.element(screen.getByText("Session history", { exact: true })).toBeVisible();
 
-  await screen.getByRole("switch", { name: /OpenCode/ }).click();
+  await screen.getByRole("switch", { name: /Codex/ }).click();
   await screen.getByRole("button", { name: "Allow", exact: true }).click();
   await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledTimes(2));
 
@@ -64,6 +61,6 @@ it("says what each agent's access reads and saves only the agents left on", asyn
   );
   expect(saved).toEqual([
     { driver: "claudeAgent", usageAccess: "allowed" },
-    { driver: "opencode", usageAccess: "denied" },
+    { driver: "codex", usageAccess: "denied" },
   ]);
 });

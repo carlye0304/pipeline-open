@@ -12,16 +12,16 @@ import {
 } from "./navigationTabs.ts";
 
 describe("navigationTabs", () => {
-  it("defaults to Chats, PRs, Issues in the bar with no overflow", () => {
+  it("defaults to Chats, PRs, Usage in the bar and Issues in Settings overflow", () => {
     expect(resolveNavigationTabOrder(undefined)).toEqual(NAVIGATION_TAB_ORDER);
     expect(visibleNavigationTabs(undefined, undefined, DEFAULT_NAVIGATION_TAB_CAPACITY)).toEqual([
       "threads",
       "pullRequests",
+      "usage",
+    ]);
+    expect(overflowNavigationTabs(undefined, undefined, DEFAULT_NAVIGATION_TAB_CAPACITY)).toEqual([
       "issues",
     ]);
-    expect(overflowNavigationTabs(undefined, undefined, DEFAULT_NAVIGATION_TAB_CAPACITY)).toEqual(
-      [],
-    );
   });
 
   it("completes partial or unknown saved orders without duplicates", () => {
@@ -29,15 +29,24 @@ describe("navigationTabs", () => {
       "issues",
       "threads",
       "pullRequests",
+      "usage",
     ]);
   });
 
-  it("toggles visibility and promotes overflow tabs into the bar when capacity is smaller", () => {
-    const hidden = toggleNavigationTabVisibility([], "pullRequests");
-    expect(resolveHiddenNavigationTabs(hidden)).toEqual(["pullRequests"]);
-    expect(enabledNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual(["threads", "issues"]);
-    expect(visibleNavigationTabs(NAVIGATION_TAB_ORDER, hidden, 2)).toEqual(["threads", "issues"]);
-    expect(overflowNavigationTabs(NAVIGATION_TAB_ORDER, hidden, 2)).toEqual([]);
-    expect(toggleNavigationTabVisibility(hidden, "pullRequests")).toEqual([]);
+  it("toggles visibility and promotes overflow tabs into the bar", () => {
+    const hidden = toggleNavigationTabVisibility([], "usage");
+    expect(resolveHiddenNavigationTabs(hidden)).toEqual(["usage"]);
+    expect(enabledNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([
+      "threads",
+      "pullRequests",
+      "issues",
+    ]);
+    expect(visibleNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([
+      "threads",
+      "pullRequests",
+      "issues",
+    ]);
+    expect(overflowNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([]);
+    expect(toggleNavigationTabVisibility(hidden, "usage")).toEqual([]);
   });
 });

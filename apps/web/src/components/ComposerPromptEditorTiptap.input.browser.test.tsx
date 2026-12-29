@@ -270,17 +270,17 @@ it.each([
 it.each([["e", false, false]])(
   "leaves Mod+%s to an app command bound to it instead of formatting (composer command: %s, declined capture command: %s)",
   async (key, composerClaimsKey, declinedCapture) => {
-    const openTheme = vi.fn((event: KeyboardEvent) => {
+    const openUsage = vi.fn((event: KeyboardEvent) => {
       if (declinedCapture) return false;
       event.preventDefault();
     });
     using _commands = {
       [Symbol.dispose]: registerCommands(
-        { "theme.select": openTheme },
+        { "usage.open": openUsage },
         {
           keybindings: () => [
             {
-              command: "theme.select",
+              command: "usage.open",
               shortcut: {
                 key,
                 metaKey: false,
@@ -306,7 +306,7 @@ it.each([["e", false, false]])(
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
     await userEvent.keyboard(`{${modifier}>}${key}{/${modifier}}`);
     expect(composerCommand).toHaveBeenCalled();
-    expect(openTheme).toHaveBeenCalledTimes(composerClaimsKey ? 0 : 1);
+    expect(openUsage).toHaveBeenCalledTimes(composerClaimsKey ? 0 : 1);
     expect(serializeEditorDoc(editor.state.doc).value).toBe(declinedCapture ? "`word`" : "word");
   },
 );

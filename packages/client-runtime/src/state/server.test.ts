@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
+import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +18,7 @@ import * as Socket from "effect/socket/Socket";
 
 import {
   diagnosticsHistorySinceTimestamp,
+  hydrateUsageSummary,
   isLegacyUpdateHandoffLoss,
   matchesServerUpdateReadyEvent,
   mergeIncrementalDiagnosticsBuckets,
@@ -459,5 +461,74 @@ describe("resource telemetry history", () => {
       },
     );
     expect(merged).toBeNull();
+  });
+});
+
+describe("usage summary revision deduplication", () => {
+  it("hydrateUsageSummary reuses cached buckets only when notModified matches base.revision", () => {
+    const bucket = {
+      day: UsageDay.make("2026-08-01"),
+      provider: "claude" as const,
+      model: "claude-fable-5",
+      totals: {
+        uncachedInputTokens: 10,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 5,
+        reasoningTokens: 0,
+      },
+      costUsd: 0.01,
+      cacheSavingsUsd: 0,
+      costSource: "modelPriced" as const,
+      records: 1,
+      unpricedRecords: 0,
+      sessions: 1,
+    };
+    const base: UsageSummary = {
+      contractVersion: 6,
+      readAt: "2026-08-01T10:00:00.000Z",
+      timeZone: "UTC",
+      sinceDay: UsageDay.make("2026-08-01"),
+      untilDay: UsageDay.make("2026-08-01"),
+      buckets: [bucket],
+      sources: [],
+      pricing: {
+        status: "fresh",
+        source: "litellm",
+        fetchedAt: "2026-08-01T09:00:00.000Z",
+        knownModels: 1,
+      },
+      scanDurationMs: 10,
+      revision: "rev-2",
+    };
+
+    // Matching revision hydrates cached buckets and strips notModified.
+    const matched = hydrateUsageSummary(
+      { ...base, buckets: [], revision: "rev-2", notModified: true },
+      base,
+    );
+    expect(matched.buckets).toEqual([bucket]);
+    expect(matched.notModified).toBeUndefined();
+
+    // Mismatched revision must NOT attach base's buckets from a different revision.
+    const mismatchedReply: UsageSummary = {
+      ...base,
+      buckets: [],
+      revision: "rev-1",
+      notModified: true,
+    };
+    expect(hydrateUsageSummary(mismatchedReply, base)).toBe(mismatchedReply);
+
+    // Null base or missing revision returns the reply unchanged.
+    expect(hydrateUsageSummary(mismatchedReply, null)).toBe(mismatchedReply);
+    const { revision: _ignoredRevision, ...baseWithoutRevision } = base;
+    const missingRevisionReply: UsageSummary = {
+      ...baseWithoutRevision,
+      buckets: [],
+      notModified: true,
+    };
+    expect(hydrateUsageSummary(missingRevisionReply, baseWithoutRevision)).toBe(
+      missingRevisionReply,
+    );
   });
 });

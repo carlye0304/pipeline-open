@@ -184,6 +184,8 @@
     "./state/review": "./src/state/review.ts",
     "./state/runtime": "./src/state/runtime.ts",
     "./state/usage": "./src/state/usage.ts",
+    "./state/usage-selection": "./src/state/usageSelection.ts",
+    "./state/usage-progress": "./src/state/usageProgress.ts",
     "./state/bws": "./src/state/bws.ts",
     "./state/pipelineFeishu": "./src/state/pipelineFeishu.ts",
     "./state/pipelineKnowledge": "./src/state/pipelineKnowledge.ts",

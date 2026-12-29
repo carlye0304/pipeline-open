@@ -93,6 +93,7 @@ import type { ModelOption } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
 import {
@@ -851,7 +852,6 @@ function MenuPopover(props: {
   readonly onSettle: ComposerMenuSettle;
   readonly onExpandSkill: ComposerSkillExpand;
   readonly onAddSecret: (() => void) | null;
-  readonly onShowUsageLimits: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -1069,10 +1069,7 @@ function MenuPopover(props: {
     if (item.type === "command" && item.command === "clear") {
       setFreshSessionPending(props.draftKey, true);
     }
-    if (item.type === "command" && item.command === "usage") {
-      props.onShowUsageLimits();
-      return;
-    }
+    if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
   };
   const rows = items.map((item, index) => ({
     item,
@@ -1188,7 +1185,6 @@ export const ComposerCommandMenu = memo(
     readonly onExpandSkill: ComposerSkillExpand;
     /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
     readonly onAddSecret: (() => void) | null;
-    readonly onShowUsageLimits: () => void;
   }) {
     const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
@@ -1238,7 +1234,6 @@ export const ComposerCommandMenu = memo(
         onSettle={props.onSettle}
         onExpandSkill={props.onExpandSkill}
         onAddSecret={props.onAddSecret}
-        onShowUsageLimits={props.onShowUsageLimits}
       />
     );
   },
@@ -1260,7 +1255,6 @@ export const ComposerCommandMenu = memo(
       previous.onSettle === next.onSettle &&
       previous.onExpandSkill === next.onExpandSkill &&
       previous.onAddSecret === next.onAddSecret &&
-      previous.onShowUsageLimits === next.onShowUsageLimits &&
       previous.draftKey === next.draftKey &&
       previous.picks === next.picks &&
       previous.local === next.local &&

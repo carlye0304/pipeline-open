@@ -164,17 +164,23 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "overflow-pullRequests";
     case "OverflowIssues":
       return "overflow-issues";
+    case "OverflowUsage":
+      return "overflow-usage";
     default:
       return null;
   }
 }
 
 const OVERFLOW_ROUTE: Readonly<
-  Record<NavigationTab, "OverflowChats" | "OverflowPullRequests" | "OverflowIssues">
+  Record<
+    NavigationTab,
+    "OverflowChats" | "OverflowPullRequests" | "OverflowIssues" | "OverflowUsage"
+  >
 > = {
   threads: "OverflowChats",
   pullRequests: "OverflowPullRequests",
   issues: "OverflowIssues",
+  usage: "OverflowUsage",
 };
 
 /** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */
@@ -427,7 +433,7 @@ function settingsSections(input: {
           title: m(msg("Providers")),
           disabled: noServer,
           terms: [
-            msg("Show usage limits"),
+            msg("Show in Usage"),
             msg("Native sessions"),
             msg({ context: "settings field, the program a provider runs" })`Command`,
             msg("Display name"),
