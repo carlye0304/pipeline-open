@@ -271,16 +271,9 @@ const sections = [
               >.
             </li>
             <li>
-              <strong>PostHog</strong> <em>(PostHog, Inc.)</em>.<br />
-              We use PostHog to receive and analyze product usage data.<br />
-              You can view PostHog's privacy policy here:{" "}<a href="https://posthog.com/privacy"
-                >https://posthog.com/privacy</a
-              >.
-            </li>
-            <li>
               <strong>Axiom</strong> <em>(Axiom, Inc.)</em>.<br />
-              We use Axiom for operational diagnostics that help us maintain and troubleshoot the
-              Services.<br />
+              We use Axiom for server-side operational diagnostics on hosted Pipeline Connect relay
+              infrastructure to maintain and troubleshoot the relay service.<br />
               You can view Axiom's privacy policy here:{" "}<a
                 href="https://axiom.co/docs/legal/privacy">https://axiom.co/docs/legal/privacy</a
               >.
@@ -465,10 +458,10 @@ const sections = [
           <p class="section-number">09</p>
           <h2>Do Not Track</h2>
           <p>
-            We currently do not respond to browser “Do Not Track” signals. The Pipeline desktop app
-            and server honor the <code>DO_NOT_TRACK=1</code> environment variable, which turns off
-            product usage data and Pipeline Connect diagnostic traces. Pipeline does not use
-            personal information for cross-context behavioral or targeted advertising.
+            We currently do not respond to browser “Do Not Track” signals. Pipeline clients and
+            servers do not send product usage telemetry, mobile crash reports, or client connection
+            traces, and Pipeline does not use personal information for cross-context behavioral or
+            targeted advertising.
           </p>
         </section>
 

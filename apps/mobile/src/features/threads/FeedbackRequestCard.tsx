@@ -28,7 +28,8 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-const TITLE = msg("Local feedback report");
+const LOCAL_TITLE = msg("Local feedback report");
+const REMOTE_TITLE = msg("Feedback for the Pipeline team");
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 
 export function FeedbackRequestCard(props: {
@@ -39,10 +40,19 @@ export function FeedbackRequestCard(props: {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
   const [open, setOpen] = useState(false);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   if (item.type !== "feedback_request") return null;
-  const display = feedbackRequestDisplay(item, visibility, m);
+  const localOnly = serverConfig?.environment.capabilities.localAgentFeedback === true;
+  const title = localOnly ? LOCAL_TITLE : REMOTE_TITLE;
+  const display = feedbackRequestDisplay(item, visibility, m, localOnly);
   if (display.kind === "pending") {
-    return <PendingFeedbackRequest environmentId={props.environmentId} item={item} />;
+    return (
+      <PendingFeedbackRequest
+        environmentId={props.environmentId}
+        item={item}
+        localOnly={localOnly}
+      />
+    );
   }
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
@@ -60,7 +70,7 @@ export function FeedbackRequestCard(props: {
       >
         <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
         <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
-          {m(TITLE)} · {display.label}
+          {m(title)} · {display.label}
         </Text>
       </Pressable>
       {open ? <FeedbackPreview preview={item.preview} /> : null}
@@ -71,6 +81,7 @@ export function FeedbackRequestCard(props: {
 function PendingFeedbackRequest(props: {
   readonly environmentId: EnvironmentId;
   readonly item: FeedbackRequestItem;
+  readonly localOnly: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -116,10 +127,20 @@ function PendingFeedbackRequest(props: {
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">
-          <T>Save this feedback report locally?</T>
+          {props.localOnly ? (
+            <T>Save this feedback report locally?</T>
+          ) : (
+            <T>Send this report to the Pipeline team?</T>
+          )}
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
-          <T>Saved only on this machine (view with pipeline feedback list). Nothing is uploaded.</T>
+          {props.localOnly ? (
+            <T>
+              Saved only on this machine (view with pipeline feedback list). Nothing is uploaded.
+            </T>
+          ) : (
+            <T>This is everything that leaves your machine. Nothing is sent unless you tap Send.</T>
+          )}
         </Text>
       </View>
       {props.item.conversationTrace !== undefined ? (
@@ -147,18 +168,22 @@ function PendingFeedbackRequest(props: {
         </Text>
       ) : !canAnswer ? (
         <Text className="font-sans text-xs text-foreground-muted">
-          <T>Only someone who can run agents on this machine can save or decline it.</T>
+          {props.localOnly ? (
+            <T>Only someone who can run agents on this machine can save or decline it.</T>
+          ) : (
+            <T>Only someone who can run agents on this machine can send or decline it.</T>
+          )}
         </Text>
       ) : null}
       <Button
-        label={gt`Save`}
+        label={props.localOnly ? gt`Save` : gt`Send`}
         tone="primary"
         fullWidth
         disabled={submitting || !canAnswer}
         onPress={() => void send("send")}
       />
       <Button
-        label={gt`Don't save`}
+        label={props.localOnly ? gt`Don't save` : gt`Don't send`}
         tone="text"
         disabled={submitting || !canAnswer}
         onPress={() => void send("decline")}

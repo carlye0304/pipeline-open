@@ -170,7 +170,6 @@ const PULL_PROBE_FAILURE_TTL_MS = 30_000;
 const PULL_PROBE_TIMEOUT_MS = 2_500;
 const MAX_DOC_CACHE_ENTRIES = 32;
 const MAX_DOC_CACHE_CHARS = 16_000_000;
-const RACY_MTIME_WINDOW_MS = 50;
 
 export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
   targets: Effect.Success<typeof makeTargets>,
@@ -181,14 +180,14 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
   const snapshots = new Map<string, Snapshot>();
   const docCache = new Map<
     string,
-    { readonly stamp: string; readonly chars: number; readonly doc: Api.WorkbenchDocument }
+    { readonly chars: number; readonly doc: Api.WorkbenchDocument }
   >();
   let docCacheChars = 0;
   const pullCache = new Map<
     string,
     { readonly expiresAt: number; readonly pull: PullInfo | undefined }
   >();
-  function cacheDocument(key: string, stamp: string, doc: Api.WorkbenchDocument) {
+  function cacheDocument(key: string, doc: Api.WorkbenchDocument) {
     const chars = doc.base.length + doc.head.length;
     if (chars > MAX_DOC_CACHE_CHARS) return;
     const prev = docCache.get(key);
@@ -196,7 +195,7 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
       docCacheChars -= prev.chars;
       docCache.delete(key);
     }
-    docCache.set(key, { stamp, chars, doc });
+    docCache.set(key, { chars, doc });
     docCacheChars += chars;
     while (docCache.size > MAX_DOC_CACHE_ENTRIES || docCacheChars > MAX_DOC_CACHE_CHARS) {
       const oldestKey = docCache.keys().next().value;
@@ -227,13 +226,18 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
       input.revision,
     ]);
     const data = { ...workspace, snapshot };
+    const changesByPath = new Map<string, Change>();
+    // Preserve first-entry semantics when a path appears as both staged-deleted and untracked-added.
+    for (const change of changes) {
+      if (!changesByPath.has(change.path)) changesByPath.set(change.path, change);
+    }
     snapshots.delete(snapshot);
     snapshots.set(snapshot, {
       projectId: input.projectId,
       cwd,
       data,
       paths: new Set(files),
-      changesByPath: new Map(changes.map((change) => [change.path, change])),
+      changesByPath,
     });
     if (snapshots.size > 24) snapshots.delete(snapshots.keys().next().value!);
     return data;
@@ -455,40 +459,22 @@ export const makeWorkbench = Effect.fn("DiffWorkbench.make")(function* (
     const change = current.changesByPath.get(input.path);
     const cacheKey = `${input.snapshot}\0${input.path}`;
     const isDeleted = change?.status === "D";
-    const nowBefore = yield* Clock.currentTimeMillis;
-    const stampInfo = isDeleted
-      ? { stamp: "D", mtimeMs: 0 }
-      : yield* source.worktreeStamp(current, input.path);
-    const cacheableStamp =
-      stampInfo !== null &&
-      (isDeleted ||
-        (stampInfo.mtimeMs > 0 && nowBefore - stampInfo.mtimeMs >= RACY_MTIME_WINDOW_MS));
-    if (cacheableStamp) {
-      const cached = docCache.get(cacheKey);
-      if (cached && cached.stamp === stampInfo.stamp) {
-        docCache.delete(cacheKey);
-        docCache.set(cacheKey, cached);
-        return cached.doc;
-      }
-    }
     const head = isDeleted ? "" : yield* source.worktreeFile(current, input.path);
+    if (head === null) return yield* new ReadingPathInvalid({ code: "file" });
+    const cached = docCache.get(cacheKey);
+    if (cached && cached.doc.head === head) {
+      docCache.delete(cacheKey);
+      docCache.set(cacheKey, cached);
+      return cached.doc;
+    }
     const base = !change
       ? head
       : change.status === "A"
         ? ""
         : yield* source.blob(current, data.mergeBase, change.oldPath ?? input.path);
-    if (base === null || head === null) return yield* new ReadingPathInvalid({ code: "file" });
+    if (base === null) return yield* new ReadingPathInvalid({ code: "file" });
     const doc = compare(base, head);
-    if (cacheableStamp) {
-      if (isDeleted) {
-        cacheDocument(cacheKey, stampInfo.stamp, doc);
-      } else {
-        const afterStamp = yield* source.worktreeStamp(current, input.path);
-        if (afterStamp !== null && afterStamp.stamp === stampInfo.stamp) {
-          cacheDocument(cacheKey, stampInfo.stamp, doc);
-        }
-      }
-    }
+    cacheDocument(cacheKey, doc);
     return doc;
   });
   const inspect = Effect.fn("DiffWorkbench.inspect")(function* (

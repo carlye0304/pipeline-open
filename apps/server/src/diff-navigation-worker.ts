@@ -330,6 +330,7 @@ function project(workspace: Workspace) {
     readonly allIds: number[];
     readonly rawTexts: (string | undefined)[];
     readonly isAscii: Uint8Array;
+    readonly unsearchable: Uint8Array;
     readonly stamps: Float64Array;
     readonly sizes: Float64Array;
     readonly postings: PostingEntry[];
@@ -453,6 +454,7 @@ function project(workspace: Workspace) {
     const unchanged =
       !forceReload && idx.stamps[id] === stat.mtimeMs && idx.sizes[id] === stat.size;
     if (unchanged) {
+      if (idx.unsearchable[id] === 1) return undefined;
       const cached = idx.rawTexts[id];
       if (cached !== undefined) return cached;
     }
@@ -460,6 +462,7 @@ function project(workspace: Workspace) {
     if (text === undefined) {
       idx.stamps[id] = -1;
       idx.sizes[id] = -1;
+      idx.unsearchable[id] = 0;
       return undefined;
     }
     if (!text || text.includes("\0")) {
@@ -468,12 +471,16 @@ function project(workspace: Workspace) {
         idx.cachedChars -= prev.length;
         idx.rawTexts[id] = undefined;
       }
-      if (!initialBuild && idx.stamps[id]! >= 0) idx.reindexedCount++;
+      if (!unchanged && !initialBuild && idx.stamps[id]! >= 0 && idx.unsearchable[id] === 0) {
+        idx.reindexedCount++;
+      }
+      idx.unsearchable[id] = 1;
       idx.stamps[id] = stat.mtimeMs;
       idx.sizes[id] = stat.size;
       return undefined;
     }
     if (unchanged) return text;
+    idx.unsearchable[id] = 0;
     const prev = idx.rawTexts[id];
     if (prev !== undefined) idx.cachedChars -= prev.length;
     if (text.length <= MAX_CACHED_FILE_CHARS && idx.cachedChars + text.length <= MAX_INDEX_CHARS) {
@@ -531,6 +538,7 @@ function project(workspace: Workspace) {
       allIds,
       rawTexts: new Array<string | undefined>(paths.length),
       isAscii: new Uint8Array(paths.length),
+      unsearchable: new Uint8Array(paths.length),
       stamps: new Float64Array(paths.length).fill(-2),
       sizes: new Float64Array(paths.length).fill(-2),
       postings: new Array<PostingEntry>(GRAM4_BUCKETS),
@@ -628,8 +636,9 @@ function project(workspace: Workspace) {
     idx: SearchIndex,
     lowerQuery: string,
     changedOnly: boolean,
+    bypassIndex: boolean,
   ): readonly number[] {
-    if (lowerQuery.length < 4) return changedOnly ? idx.changedIds : idx.allIds;
+    if (bypassIndex || lowerQuery.length < 4) return changedOnly ? idx.changedIds : idx.allIds;
     const lists: (readonly number[])[] = [];
     const seen = new Set<readonly number[]>();
     if (changedOnly) {
@@ -742,38 +751,48 @@ function project(workspace: Workspace) {
     }
     let lineNo = 1;
     let countedUntil = 0;
+    let curLineStart = -1;
+    let curLineEnd = -1;
+    let curLine = "";
     while (pos >= 0) {
-      const lineStart = pos === 0 ? 0 : text.lastIndexOf("\n", pos - 1) + 1;
-      while (countedUntil < lineStart) {
-        const nl = text.indexOf("\n", countedUntil);
-        if (nl < 0 || nl >= lineStart) break;
-        lineNo++;
-        countedUntil = nl + 1;
-      }
-      const rawEnd = text.indexOf("\n", pos);
-      const lineEnd = rawEnd < 0 ? text.length : rawEnd;
-      const line = text.slice(lineStart, lineEnd);
-      const col = pos - lineStart;
       const boundaryBlocked =
         exact &&
-        (IDENTIFIER_CHAR.test(line[col - 1] ?? "") ||
-          IDENTIFIER_CHAR.test(line[col + query.length] ?? ""));
-      let commentBlocked = false;
-      if (!boundaryBlocked && scanner) {
+        ((pos > 0 && IDENTIFIER_CHAR.test(text[pos - 1]!)) ||
+          (pos + query.length < text.length && IDENTIFIER_CHAR.test(text[pos + query.length]!)));
+      if (boundaryBlocked) {
+        pos = haystack.indexOf(query, pos + query.length);
+        continue;
+      }
+      if (scanner) {
         while (scanner.getTextPos() <= pos) scanner.scan();
         const token = scanner.getToken();
-        commentBlocked =
+        if (
           token !== ts.SyntaxKind.SingleLineCommentTrivia &&
-          token !== ts.SyntaxKind.MultiLineCommentTrivia;
-      }
-      if (!boundaryBlocked && !commentBlocked) {
-        rows.push(location(path, lineNo, col + 1, line, scanner ? "comment" : undefined));
-        if (rows.length === 300) return true;
-        if (!exact) {
-          if (lineEnd >= text.length) break;
-          pos = haystack.indexOf(query, lineEnd + 1);
+          token !== ts.SyntaxKind.MultiLineCommentTrivia
+        ) {
+          pos = haystack.indexOf(query, pos + query.length);
           continue;
         }
+      }
+      if (pos > curLineEnd) {
+        curLineStart = pos === 0 ? 0 : text.lastIndexOf("\n", pos - 1) + 1;
+        while (countedUntil < curLineStart) {
+          const nl = text.indexOf("\n", countedUntil);
+          if (nl < 0 || nl >= curLineStart) break;
+          lineNo++;
+          countedUntil = nl + 1;
+        }
+        const rawEnd = text.indexOf("\n", pos);
+        curLineEnd = rawEnd < 0 ? text.length : rawEnd;
+        curLine = text.slice(curLineStart, curLineEnd);
+      }
+      const col = pos - curLineStart;
+      rows.push(location(path, lineNo, col + 1, curLine, scanner ? "comment" : undefined));
+      if (rows.length === 300) return true;
+      if (!exact) {
+        if (curLineEnd >= text.length) break;
+        pos = haystack.indexOf(query, curLineEnd + 1);
+        continue;
       }
       pos = haystack.indexOf(query, pos + query.length);
     }
@@ -810,7 +829,8 @@ function project(workspace: Workspace) {
 
     const idx = ensureSearchIndex(dirCache);
     refreshBeforeSearch(idx, input.changed, dirCache);
-    const candidates = selectCandidates(idx, lowerQuery, input.changed);
+    // Exact non-ASCII searches bypass the lowercased 4-gram index to preserve context-sensitive case forms (e.g. Greek Σ).
+    const candidates = selectCandidates(idx, lowerQuery, input.changed, exact && !queryIsAscii);
     for (let ci = 0; ci < candidates.length; ci++) {
       const id = candidates[ci]!;
       const path = idx.paths[id]!;

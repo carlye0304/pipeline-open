@@ -1,7 +1,6 @@
 import { ReadingPathConflict, ReadingPathInvalid } from "@t3tools/contracts/pipelineReadingPath";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -221,35 +220,6 @@ export const makeGitSource = Effect.gen(function* () {
     return { ref: "EMPTY", sha: empty.stdout.trim() };
   });
 
-  const worktreeStamp = Effect.fn("ReadingPath.worktreeStamp")(function* (
-    checkout: Checkout,
-    relative: string,
-  ) {
-    if (restricted(relative)) return null;
-    const absolute = path.join(checkout.cwd, relative);
-    const stat = yield* fs.lstat(absolute).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          cause.reason._tag === "NotFound"
-            ? Effect.succeed(null)
-            : Effect.fail(new ReadingPathSourceError({ code: "workspace", cause })),
-      }),
-    );
-    if (!stat || stat.type !== "File" || stat.size > BigInt(maxFileBytes)) return null;
-    const real = yield* fs.realPath(absolute).pipe(Effect.orElseSucceed(() => null));
-    if (real !== absolute) return null;
-    if (Option.isNone(stat.mtime) || Option.isNone(stat.ino)) return null;
-    const mtimeMs = stat.mtime.value.getTime();
-    if (!Number.isFinite(mtimeMs) || mtimeMs <= 0) return null;
-    const birthtimeMs = Option.map(stat.birthtime, (date) => date.getTime()).pipe(
-      Option.getOrElse(() => -1),
-    );
-    return {
-      stamp: `${mtimeMs}:${birthtimeMs}:${stat.size}:${stat.dev}:${stat.ino.value}:${stat.mode}`,
-      mtimeMs,
-    };
-  });
-
   const worktreeFile = Effect.fn("ReadingPath.worktreeFile")(function* (
     checkout: Checkout,
     relative: string,
@@ -327,5 +297,5 @@ export const makeGitSource = Effect.gen(function* () {
     return stdout;
   });
 
-  return { git, commit, defaultBase, paths, worktreeFile, worktreeStamp, blob };
+  return { git, commit, defaultBase, paths, worktreeFile, blob };
 });

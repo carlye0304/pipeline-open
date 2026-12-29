@@ -1216,21 +1216,31 @@ const make = Effect.gen(function* () {
       skippedProviderInstances: SkippedProviderInstances = EMPTY_SKIPPED_PROVIDER_INSTANCES,
     ) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
+      const storedBeforeWrite = yield* readStoredSettings;
       const sparseSettings =
         managed.keepStored === undefined
           ? stripped
-          : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
+          : managed.keepStored(stripped, settings, storedBeforeWrite, (key) =>
               ATOMIC_SETTINGS_KEYS.has(key),
             );
-      const sparseSettingsJson =
-        skippedProviderInstances.ids.length === 0
-          ? yield* encodeServerSettingsJson(sparseSettings)
-          : yield* encodeUnknownJson(
-              restoreSkippedProviderInstances(
-                yield* encodeSparseServerSettings(sparseSettings),
-                skippedProviderInstances,
-              ),
-            );
+      // Preserve an explicit legacy telemetry opt-out on disk so a downgrade cannot re-enable default telemetry.
+      const preserveLegacyTelemetryOff =
+        Predicate.isObject(storedBeforeWrite) && storedBeforeWrite.telemetryTier === "off";
+      let sparseSettingsJson: string;
+      if (skippedProviderInstances.ids.length === 0 && !preserveLegacyTelemetryOff) {
+        sparseSettingsJson = yield* encodeServerSettingsJson(sparseSettings);
+      } else {
+        const encoded = yield* encodeSparseServerSettings(sparseSettings);
+        const restored =
+          skippedProviderInstances.ids.length === 0
+            ? encoded
+            : restoreSkippedProviderInstances(encoded, skippedProviderInstances);
+        sparseSettingsJson = yield* encodeUnknownJson(
+          preserveLegacyTelemetryOff && Predicate.isObject(restored)
+            ? { ...restored, telemetryTier: "off" }
+            : restored,
+        );
+      }
 
       return yield* writeFileStringAtomically({
         filePath: settingsPath,

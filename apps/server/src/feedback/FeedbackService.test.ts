@@ -657,10 +657,10 @@ it.effect(
         );
         yield* setMode("on-request");
         expect(yield* refused({}, fromThread)).toBe(
-          "Agent feedback is set to When I ask: send a report only when the user asks for one.",
+          "Agent feedback is set to When I ask: save a report only when the user asks for one.",
         );
         expect(yield* refused({}, { source: "cli" })).toBe(
-          "Agent feedback is set to When I ask: ask your agent in a thread to send it, so you can approve what is sent.",
+          "Agent feedback is set to When I ask: ask your agent in a thread to save it, so you can approve what is saved.",
         );
         yield* setMode("auto");
         yield* Effect.replicateEffect(feedback.submit(input, fromThread), 3, { discard: true });
@@ -677,13 +677,13 @@ it.effect(
           yield* Effect.replicateEffect(feedback.submit(input, fromThread), 3, { discard: true });
         }
         expect((yield* Effect.flip(feedback.submit(input, fromThread))).message).toBe(
-          "This turn already sent 3 agent feedback reports; nothing was sent.",
+          "This turn already saved 3 agent feedback reports; nothing was saved.",
         );
         // Outside a turn, such as `t3 feedback`, 10 an hour.
         const fromCli = { source: "cli" as const };
         yield* Effect.replicateEffect(feedback.submit(input, fromCli), 10, { discard: true });
         expect((yield* Effect.flip(feedback.submit(input, fromCli))).message).toBe(
-          "This machine already sent 10 agent feedback reports outside a turn in the last hour; nothing was sent.",
+          "This machine already saved 10 agent feedback reports outside a turn in the last hour; nothing was saved.",
         );
         yield* TestClock.adjust("1 hour");
         yield* feedback.submit(input, fromCli);

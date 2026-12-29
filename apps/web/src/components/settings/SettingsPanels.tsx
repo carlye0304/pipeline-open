@@ -2581,13 +2581,22 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   "on-request": msg("When I ask"),
   auto: msg("Automatic"),
 };
-const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+const LOCAL_AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
   off: msg("Agents save no feedback reports."),
   "on-request": msg(
     "When you ask, agents show you a short report about Pipeline and save it locally on this machine if you approve.",
   ),
   auto: msg(
     "Agents also save local reports of Pipeline problems they hit on their own, such as a Pipeline tool that failed.",
+  ),
+};
+const REMOTE_AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+  off: msg("Agents send no feedback to the Pipeline team."),
+  "on-request": msg(
+    "When you ask, agents show you a short report about Pipeline and send it to the Pipeline team if you approve.",
+  ),
+  auto: msg(
+    "Agents also report Pipeline problems they hit on their own, such as a Pipeline tool that failed.",
   ),
 };
 
@@ -2608,6 +2617,12 @@ function AgentFeedbackRow() {
     )
   )
     return null;
+  const allLocalOnly = connectedEnvironments.every(
+    (environment) => environment.serverConfig?.environment.capabilities.localAgentFeedback === true,
+  );
+  const modeDescriptions = allLocalOnly
+    ? LOCAL_AGENT_FEEDBACK_MODE_DESCRIPTIONS
+    : REMOTE_AGENT_FEEDBACK_MODE_DESCRIPTIONS;
   return (
     <SettingsRow
       serverScoped
@@ -2616,7 +2631,7 @@ function AgentFeedbackRow() {
       description={
         mixed
           ? gt`The selected machines use different agent feedback modes.`
-          : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
+          : m(modeDescriptions[settings.agentFeedback.mode])
       }
       control={
         <Select

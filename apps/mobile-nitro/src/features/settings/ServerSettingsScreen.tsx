@@ -1041,9 +1041,15 @@ function MaintenanceSections(props: {
       {feedback.length === 0 ? null : (
         <Note key="feedback-note">
           {m(
-            msg(
-              "Reports go to the Pipeline team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
-            ),
+            feedback.every(
+              (entry) => entry.serverConfig.environment.capabilities.localAgentFeedback === true,
+            )
+              ? msg(
+                  "Reports are saved locally on this machine (view with pipeline feedback list). A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+                )
+              : msg(
+                  "Reports go to the Pipeline team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+                ),
           )}
         </Note>
       )}
@@ -1051,7 +1057,7 @@ function MaintenanceSections(props: {
   );
 }
 
-const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
+const LOCAL_AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
   readonly title: string;
   readonly description: string;
@@ -1073,6 +1079,28 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   },
 ];
 
+const REMOTE_AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
+  readonly mode: AgentFeedbackMode;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  {
+    mode: "off",
+    title: msg("Off"),
+    description: msg("Agents send no feedback to the Pipeline team."),
+  },
+  {
+    mode: "on-request",
+    title: msg("When I ask"),
+    description: msg("When you ask, you see a short report and send it if you approve."),
+  },
+  {
+    mode: "auto",
+    title: msg("Automatic"),
+    description: msg("Agents also report Pipeline problems they hit on their own."),
+  },
+];
+
 function AgentFeedbackSection(props: {
   readonly environment: SettingsTarget;
   readonly single: boolean;
@@ -1083,6 +1111,10 @@ function AgentFeedbackSection(props: {
   const policy = environment.serverConfig.managedPolicy;
   const managed = isManagedSettingPath(policy, "agentFeedback");
   const mode = environment.serverConfig.settings.agentFeedback.mode;
+  const choices =
+    environment.serverConfig.environment.capabilities.localAgentFeedback === true
+      ? LOCAL_AGENT_FEEDBACK_CHOICES
+      : REMOTE_AGENT_FEEDBACK_CHOICES;
   return (
     <GroupedSection
       title={
@@ -1094,7 +1126,7 @@ function AgentFeedbackSection(props: {
         ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
         : {})}
     >
-      {AGENT_FEEDBACK_CHOICES.map((choice) => (
+      {choices.map((choice) => (
         <ChoiceRow
           key={choice.mode}
           title={m(choice.title)}
