@@ -167,7 +167,7 @@ vi.mock("../adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
 }));
 vi.mock("./navigation-tabs", () => ({
-  useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],
+  useEnabledNavigationTabs: () => ["threads", "pullRequests", "issues"],
 }));
 vi.mock("./WorkspaceTabsContext", async () => {
   const { createContext, useContext } = await import("react");
@@ -218,7 +218,7 @@ vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
   WorkspaceAppBarScope: ({ children }: { children: ReactNode }) => children,
 }));
 
-function setup(split: boolean, floating: boolean, state = selected("usage")) {
+function setup(split: boolean, floating: boolean, state = selected("workflows")) {
   mocks.split = split;
   mocks.floating = floating;
   mocks.keyboardShowing = false;
@@ -267,7 +267,7 @@ it("Back from the Pulls tab returns to Threads instead of leaving the app", asyn
 });
 
 it("aligns split-view floating compose FAB with listPaneWidth and avoids doubling bottomClearance when nested disabled", async () => {
-  using _actEnvironment = setup(true, true, selected("usage"));
+  using _actEnvironment = setup(true, true, selected("workflows"));
 
   const paneWidth = 300;
   const expectedBarWidth = floatingTabsBarWidth(paneWidth, 0);
@@ -334,7 +334,7 @@ it("aligns split-view floating compose FAB with listPaneWidth and avoids doublin
 });
 
 it("hides the Android compose FAB while the soft keyboard is visible without dropping bottom clearance", async () => {
-  using _actEnvironment = setup(true, true, selected("usage"));
+  using _actEnvironment = setup(true, true, selected("workflows"));
   mocks.keyboardShowing = true;
 
   const paneWidth = 300;

@@ -1328,7 +1328,7 @@ const SETTINGS_ROWS = [
     title: msg("Providers"),
     to: "/settings/providers",
     searchTerms: [
-      msg("Show in Usage"),
+      msg("Show usage limits"),
       msg("Native sessions"),
       msg({ context: "settings field, the program a provider runs" })`Command`,
       msg("Display name"),

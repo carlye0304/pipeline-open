@@ -22,7 +22,7 @@ export function ProviderUsageAccess(props: {
   return (
     <SettingsSection footer={reads}>
       <SettingsSwitchRow
-        label={gt`Show in Usage`}
+        label={gt`Show usage limits`}
         value={instance.usageAccess === "allowed"}
         disabled={props.disabled}
         onValueChange={(allowed) =>

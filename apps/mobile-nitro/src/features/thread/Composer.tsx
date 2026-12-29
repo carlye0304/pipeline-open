@@ -992,6 +992,7 @@ export const Composer = memo(function Composer(props: {
     };
   });
   const [addSecret] = useState(() => () => latestAddSecret.current());
+  const [showUsageLimits] = useState(() => () => setUsageOpenedAt(Date.now()));
   const securingPaste = useRef(false);
   // While pasted keys save, the draft holds neither the key nor its reference; sending waits.
   const [savingPaste, setSavingPaste] = useState(false);
@@ -1992,6 +1993,7 @@ export const Composer = memo(function Composer(props: {
         onSettle={menuSettle}
         onExpandSkill={menuExpandSkill}
         onAddSecret={canAddSecret ? addSecret : null}
+        onShowUsageLimits={showUsageLimits}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}

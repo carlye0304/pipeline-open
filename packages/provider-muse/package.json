@@ -7,8 +7,6 @@
     "./settings": "./src/settings.ts",
     "./server": "./src/server.ts",
     "./server/driver": "./src/server/driver.ts",
-    "./server/MuseUsageHome": "./src/server/MuseUsageHome.ts",
-    "./server/usage": "./src/server/usage.ts",
     "./testing": "./src/testing.ts"
   },
   "dependencies": {

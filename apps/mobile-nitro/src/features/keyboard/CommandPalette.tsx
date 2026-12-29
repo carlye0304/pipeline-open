@@ -124,7 +124,6 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
-  usage: "chart.bar.xaxis",
   archive: "archivebox",
   triage: "stethoscope",
   agents: "person.2",
@@ -472,13 +471,6 @@ function OpenCommandPaletteContent() {
         title: m(msg("Home Screen widgets")),
         searchTerms: ["widget"],
         run: () => openAppLink({ kind: "settings", screen: { name: "HomeWidgets" } }),
-      },
-      {
-        key: "usage",
-        kind: "action",
-        title: m(msg({ context: "command, opens usage settings" })`Usage`),
-        searchTerms: ["limits", "accounts", "quota"],
-        run: () => openAppLink({ kind: "usage" }),
       },
       {
         key: "archive",

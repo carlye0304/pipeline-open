@@ -10,13 +10,11 @@ import {
   type ProviderInstanceId,
   withProviderUsageAccess,
 } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
-import type { UsageAccessRequest, UsageSummary } from "@t3tools/contracts/usage";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -61,75 +59,29 @@ export function resolveUsageAccess(
   };
 }
 
-/**
- * The agents a session can still answer for. A summary lists who was unanswered when its scan
- * began, and a first scan can run long, so it is checked against the live settings.
- */
-export function unansweredUsageAccessRequests(input: {
-  readonly canAnswer: boolean;
-  readonly summary: Pick<UsageSummary, "accessRequests"> | null;
-  /** Null until the environment's settings and provider list have loaded. */
-  readonly config: Pick<ServerConfig, "settings" | "providers"> | null;
-}): readonly UsageAccessRequest[] {
-  const { config } = input;
-  // An answer is saved by rewriting the instance from live settings, so nothing is asked before they load.
-  if (!input.canAnswer || config === null) return [];
-  return (input.summary?.accessRequests ?? []).filter(
-    (request) =>
-      config.settings.providerInstances[request.instanceId]?.usageAccess === undefined &&
-      // An agent removed or turned off since the scan must not be saved back into settings.
-      config.providers.some(
-        (provider) => provider.instanceId === request.instanceId && provider.enabled,
-      ),
-  );
-}
-
-/**
- * Whether an environment may still have an agent to ask about, from its settings alone. Only a usage
- * summary names them, which a page that shows none need not load otherwise.
- */
-export const mayAskForUsageAccess = (
-  config: Pick<ServerConfig, "settings" | "providers"> | null,
-): boolean =>
-  config?.providers.some(
-    ({ driver, enabled, instanceId }) =>
-      enabled &&
-      usageAccessReadsSentence(driver) !== null &&
-      config.settings.providerInstances[instanceId]?.usageAccess === undefined,
-  ) ?? false;
-
-/** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
+/** What usage access lets Pipeline read for an agent, as the short note beside its switch. */
 export function usageAccessReadsLabel(driver: string, resolve: M = mSource): string {
   switch (driver) {
-    case "claudeAgent":
-    case "grok":
-    case "antigravity":
-      return resolve(msg("Session history and sign-in"));
     case "opencode":
-      return resolve(msg("Usage database and Go key"));
+      return resolve(msg("Go key"));
     case "cursor":
-      return resolve(msg("Account usage from Grok Build"));
+      return resolve(msg("Account limits from Grok Build"));
     default:
-      return resolve(msg("Session history"));
+      return resolve(msg("Account sign-in"));
   }
 }
 
-/** What showing an agent in Usage does, for its settings. Null for an agent whose usage it can't read. */
+/** What allowing usage limits access does for an agent, shown in its settings. */
 export function usageAccessReadsSentence(driver: string, resolve: M = mSource): string | null {
   switch (driver) {
     case "claudeAgent":
     case "grok":
     case "antigravity":
-      return resolve(msg("Counts its session history, and uses its sign-in to check limits."));
+      return resolve(msg("Uses its sign-in to check subscription limits."));
     case "opencode":
-      return resolve(msg("Counts its usage history, and uses its Go key to check limits."));
+      return resolve(msg("Uses its Go key to check subscription limits."));
     case "cursor":
-      return resolve(msg("Gets your usage and limits from Grok Build."));
-    case "codex":
-    case "pi":
-    case "muse":
-    case "githubCopilot":
-      return resolve(msg("Counts its session history on your Usage page."));
+      return resolve(msg("Gets your subscription limits from Grok Build."));
     default:
       return null;
   }
@@ -145,48 +97,6 @@ export interface UsageAccessPrompt {
 
 export const usageAccessPromptKey = ({ environmentId, instanceId }: UsageAccessPrompt): string =>
   `${environmentId}\0${instanceId}`;
-
-/** One agent to ask about once, for every environment that waits for its answer. */
-export interface UsageAccessAgent {
-  readonly key: string;
-  readonly driver: ProviderDriverKind;
-  readonly name: string;
-  readonly iconUrl: string | undefined;
-  readonly prompts: readonly UsageAccessPrompt[];
-}
-
-export function usageAccessAgents(
-  prompts: readonly UsageAccessPrompt[],
-  providersByEnvironment: ReadonlyMap<EnvironmentId, readonly ServerProvider[]>,
-): readonly UsageAccessAgent[] {
-  const agents = new Map<string, UsageAccessAgent>();
-  for (const prompt of prompts) {
-    const { driver, environmentId, instanceId } = prompt;
-    const provider = providersByEnvironment
-      .get(environmentId)
-      ?.find((candidate) => candidate.instanceId === instanceId);
-    const name = resolveProviderInstanceDisplayName(provider ?? { driver, instanceId });
-    const key = `${driver}\0${name}`;
-    const agent = agents.get(key);
-    agents.set(key, {
-      key,
-      driver,
-      name,
-      iconUrl: agent?.iconUrl ?? provider?.iconUrl,
-      prompts: [...(agent?.prompts ?? []), prompt],
-    });
-  }
-  return [...agents.values()];
-}
-
-/**
- * What a declined agent is remembered by. Its instances keep it declined through a rename, and its
- * row keeps it declined when an environment joins or leaves while the question is open.
- */
-export const usageAccessAgentKeys = ({ key, prompts }: UsageAccessAgent): readonly string[] => [
-  key,
-  ...prompts.map(usageAccessPromptKey),
-];
 
 /** Saves the answer for every agent asked about. Null once all are saved. */
 export async function saveUsageAccess(

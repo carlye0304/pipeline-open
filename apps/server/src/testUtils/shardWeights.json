@@ -315,8 +315,6 @@
   "src/textGeneration/TextGeneration.test.ts": 1,
   "src/textGeneration/TextGenerators.test.ts": 1,
   "src/triage/TriageService.test.ts": 1.3,
-  "src/usage/UsageService.test.ts": 10.7,
-  "src/usage/usageTranscriptStreaming.test.ts": 1.1,
   "src/vcs/GitVcsDriver.test.ts": 24.7,
   "src/vcs/GitVcsDriverCore.test.ts": 61.1,
   "src/vcs/VcsStatusBroadcaster.test.ts": 2.6,

@@ -4,8 +4,7 @@ import { SharedSlotTitle } from "./SharedSlotTitle";
 import { WORKSPACE_TAB_LABELS, useEnabledNavigationTabs } from "./navigation-tabs";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
 import { WorkspaceSettingsList } from "../../settings/SettingsRouteScreen";
-import { WorkspaceSectionToolbar, useSectionHeaderCompose } from "./WorkspaceSectionToolbar";
-import { Toolbar } from "../../../components/ui/Toolbar";
+import { WorkspaceSectionToolbar } from "./WorkspaceSectionToolbar";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { use } from "react";
@@ -141,17 +140,6 @@ function WorkspaceRootContent() {
                 ? 80
                 : 16
               : WORKSPACE_DOCK.height + WORKSPACE_DOCK.bottomGap + 16);
-  const sectionCompose = useSectionHeaderCompose();
-  const usageComposeButton =
-    sectionCompose !== null ? (
-      <Toolbar.Button
-        identifier="workspace-compose"
-        accessibilityLabel={sectionCompose.label}
-        icon="square.and.pencil"
-        onPress={sectionCompose.onPress}
-        separateBackground
-      />
-    ) : undefined;
   const context = { ...controls, bottomClearance };
 
   return (
@@ -193,8 +181,7 @@ function WorkspaceRootContent() {
           }}
         />
         <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
-          {/* Usage draws its own header, and skips its body itself. */}
-          {headerOnly && (settingsOpen || state.selectedTab !== "usage") ? null : settingsOpen ? (
+          {headerOnly ? null : settingsOpen ? (
             <WorkspaceSettingsList />
           ) : enabled.length === 0 ? (
             <WorkspaceNoTabs />
@@ -205,10 +192,7 @@ function WorkspaceRootContent() {
           ) : state.selectedTab === "issues" ? (
             <IssuesScreen />
           ) : (
-            <WorkspaceExtraTab
-              tab={state.selectedTab}
-              headerTrailing={state.selectedTab === "usage" ? usageComposeButton : undefined}
-            />
+            <WorkspaceExtraTab tab={state.selectedTab} />
           )}
         </SafeAreaInsetsContext>
         {deviceType !== "pad" && deviceType !== "phone" && sidebarPicker ? (
@@ -218,7 +202,7 @@ function WorkspaceRootContent() {
           workspaceUsesColumns(state.selectedTab) ? (
           <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
         ) : (
-          <WorkspaceSectionToolbar showCompose={state.selectedTab !== "usage"} />
+          <WorkspaceSectionToolbar showCompose />
         )}
       </View>
     </WorkspaceTabsContext>

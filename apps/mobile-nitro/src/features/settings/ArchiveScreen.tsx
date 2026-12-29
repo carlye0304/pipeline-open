@@ -46,7 +46,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
-import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
+import { useNowMinuteMs } from "../../lib/clock.ts";
 import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 
 const orchestration = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {

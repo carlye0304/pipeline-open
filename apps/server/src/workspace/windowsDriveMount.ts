@@ -6,7 +6,7 @@ const unescapeMountField = (field: string) =>
     String.fromCharCode(Number.parseInt(octal, 8)),
   );
 
-export const normalizeWindowsPath = (path: string) =>
+const normalizeWindowsPath = (path: string) =>
   (/^[a-z]:/.test(path) ? path[0]!.toUpperCase() + path.slice(1) : path).replace(/\\$/, "");
 
 /**

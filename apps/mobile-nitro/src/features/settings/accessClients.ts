@@ -32,7 +32,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { reviewWaitingConnectDevice } from "../connection/ConnectDeviceApprovalCoordinator.tsx";
-import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
+import { useNowMinuteMs } from "../../lib/clock.ts";
 import { useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 
 export const CLIENT_ICONS: Record<AccessClientRow["deviceType"], string> = {

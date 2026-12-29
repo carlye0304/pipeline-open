@@ -10,8 +10,6 @@ import {
 } from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
-import barChartFillIcon from "./ui/icons/pierre/bar-chart-fill.svg";
-import barChartIcon from "./ui/icons/pierre/bar-chart.svg";
 import commentFillIcon from "./ui/icons/pierre/comment-fill.svg";
 import commentIcon from "./ui/icons/pierre/comment.svg";
 import gearFillIcon from "./ui/icons/pierre/gear-fill.svg";
@@ -33,8 +31,6 @@ import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayou
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
-import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
-import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
@@ -55,7 +51,7 @@ import {
 } from "./navigation/rootNavigation.ts";
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
-import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
+import type { RootRoutes, TabRoutes, TabStackRoutes } from "./routes.ts";
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { installIdleThreadPages } from "./state/threads.ts";
@@ -70,7 +66,6 @@ import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } fr
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
-const UsageStack = createStackNavigator<UsageRoutes>();
 // Tab roots sit in native split navigators (collapsing to a single stack on phones and expanding
 // to sidebar + detail columns on iPad, iPhone Duo, foldables, and tablets).
 const TabStack = createSheetSplitNavigator<TabStackRoutes>();
@@ -137,29 +132,10 @@ function IssuesTab() {
   );
 }
 
-function UsageTab() {
-  const m = useMessages();
-  return (
-    <UsageStack.Navigator initialRouteName="Usage">
-      <UsageStack.Screen
-        name="Usage"
-        component={UsageScreen}
-        options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
-      />
-      <UsageStack.Screen
-        name="UsageAccount"
-        component={UsageAccountScreen}
-        options={{ title: m(msg({ context: "screen title" })`Account`) }}
-      />
-    </UsageStack.Navigator>
-  );
-}
-
 const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
   threads: "Chats",
   pullRequests: "PullRequests",
   issues: "IssuesTab",
-  usage: "UsageTab",
 };
 
 export function App() {
@@ -341,25 +317,6 @@ function TabsScreen() {
                     tabBarSelectedIcon: Platform.select({
                       ios: undefined,
                       android: squircleDotFillIcon,
-                    }),
-                  }}
-                />
-              );
-            case "usage":
-              return (
-                <Tabs.Screen
-                  key="UsageTab"
-                  name="UsageTab"
-                  component={UsageTab}
-                  options={{
-                    title: m(NAVIGATION_TAB_LABELS.usage),
-                    tabBarIcon: Platform.select({
-                      ios: { sfSymbol: "chart.bar.xaxis" },
-                      android: barChartIcon,
-                    }),
-                    tabBarSelectedIcon: Platform.select({
-                      ios: undefined,
-                      android: barChartFillIcon,
                     }),
                   }}
                 />

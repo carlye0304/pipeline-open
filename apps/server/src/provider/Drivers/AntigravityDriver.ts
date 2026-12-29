@@ -62,7 +62,6 @@ import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
-import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
   AntigravityHelperResourceError,
@@ -385,16 +384,11 @@ export type AntigravityDriverEnv =
   | Path.Path
   | ProviderEventLoggers.ProviderEventLoggers;
 
-export const AntigravityDriver: ProviderDriver<
-  AntigravitySettings,
-  AntigravityDriverEnv,
-  AntigravityUsage.AntigravityUsage
-> = {
+export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityDriverEnv> = {
   driverKind: DRIVER,
   metadata: { displayName: "Antigravity", supportsMultipleInstances: true },
   configSchema: AntigravitySettings,
   defaultConfig: () => decodeSettings({}),
-  usage: AntigravityUsage.antigravityUsageReader,
   create: Effect.fn("AntigravityDriver.create")(function* ({
     instanceId,
     displayName,

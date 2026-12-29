@@ -176,40 +176,7 @@ function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices 
   );
 }
 
-/** The Usage page's own content until every listed agent has an answer. The rest of the app stays usable. */
-export function UsageAccessQuestion({
-  prompts,
-}: {
-  readonly prompts: readonly UsageAccessPrompt[];
-}) {
-  const choices = useUsageAccessChoices(prompts, () => {});
-  return (
-    <section
-      aria-labelledby="usage-access-title"
-      className="mx-auto flex min-h-[min(34rem,70vh)] w-full max-w-sm flex-col justify-center gap-5"
-    >
-      <div className="flex flex-col gap-1">
-        <h2 id="usage-access-title" className="text-xl leading-snug font-semibold">
-          <UsageAccessTitle />
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          <UsageAccessIntro />
-        </p>
-      </div>
-      <UsageAccessRows
-        prompts={prompts}
-        declined={choices.declined}
-        disabled={choices.saving}
-        onToggle={choices.toggle}
-      />
-      <div className="flex justify-end gap-2">
-        <UsageAccessActions choices={choices} />
-      </div>
-    </section>
-  );
-}
-
-/** Asks for one agent from outside the Usage page. Closing without an answer asks again next time. */
+/** Asks for one agent's usage access. Closing without an answer asks again next time. */
 export function UsageAccessDialog({
   prompts,
   onOpenChange,

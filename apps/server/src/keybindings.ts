@@ -148,20 +148,6 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     match: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
     add: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },
-  // Saved configs keep the old Cmd+Shift+3/4 defaults, which macOS takes for screenshots; they
-  // would also outrank the new Mac rule as the shortcut the Usage page shows.
-  {
-    id: "usage.period.month:mod+alt+3",
-    match: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
-    add: defaultKeybinding("usage.period.month", "mod+alt+3"),
-    replaceWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
-  },
-  {
-    id: "usage.period.quarter:mod+alt+4",
-    match: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
-    add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
-    replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
-  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {

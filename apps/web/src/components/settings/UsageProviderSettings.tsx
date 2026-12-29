@@ -57,7 +57,7 @@ export function UsageProviderSettings({
     <>
       <SettingsSection
         {...searchableSetting("usage-providers")}
-        description={gt`Other places to read subscription limits from. They show in Usage → Limits.`}
+        description={gt`Other places to read subscription limits from.`}
         headerAction={
           !readOnly ? (
             <Menu>
@@ -131,7 +131,7 @@ export function UsageProviderSettings({
           name={removing.name}
           description={
             <T>
-              Its limits no longer show in Usage. Any key stored on <Var>{environmentLabel}</Var> is
+              Its limits will no longer be shown. Any key stored on <Var>{environmentLabel}</Var> is
               deleted.
             </T>
           }

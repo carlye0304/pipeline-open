@@ -176,7 +176,7 @@ describe("mobile connection storage", () => {
 
   it.effect("persists tab order locally and retains it when another preference changes", () =>
     Effect.gen(function* () {
-      const navigationTabOrder = ["usage", "threads", "pullRequests"];
+      const navigationTabOrder = ["issues", "threads", "pullRequests"];
       const hiddenNavigationTabs = ["issues", "home"];
       yield* savePreferencesPatch({ navigationTabOrder, hiddenNavigationTabs });
       yield* savePreferencesPatch({ baseFontSize: 19 });

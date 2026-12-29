@@ -53,7 +53,6 @@ import {
   enrichCopilotSnapshot,
   makePendingCopilotProvider,
 } from "./status.ts";
-import { copilotUsageReader } from "./usage.ts";
 
 const decodeSettings = Schema.decodeSync(CopilotSettings);
 
@@ -64,8 +63,7 @@ export type CopilotDriverEnv =
   | ProviderLatestVersions.ProviderLatestVersions
   | SecureRandom.SecureRandom;
 
-export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Path.Path> = {
-  usage: copilotUsageReader,
+export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv> = {
   driverKind: COPILOT_PROVIDER,
   metadata: {
     displayName: "GitHub Copilot",
