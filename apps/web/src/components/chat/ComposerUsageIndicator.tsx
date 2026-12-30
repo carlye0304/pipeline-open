@@ -6,11 +6,13 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import {
+  COMPOSER_USAGE_RING_GEOMETRY,
   type ComposerUsageLimitsSummary,
   type ComposerUsageTone,
   type ComposerUsageWindowItem,
   resolveComposerUsageLimits,
   usageLimitDisplayPercent,
+  usageRingArcStroke,
 } from "@t3tools/shared/usageLimits";
 import {
   composerUsageSourceLabel,
@@ -35,15 +37,6 @@ import { ResetCreditDialog, useResetCredit } from "../usage/UsageLimits";
 import { composerFloatingLayerProps } from "./composerEventScope";
 
 const EMPTY_SOURCES: UsageLimitSourceSnapshots = [];
-
-// Top and bottom 136-degree arcs centered at (10, 10) with r = 7.2, both anchored on the left
-// so remaining quota shrinks right-to-left (and the faded used segment grows right-to-left).
-const DUAL_TOP_ARC = "M 3.324 7.303 A 7.2 7.2 0 0 1 16.676 7.303";
-const DUAL_BOTTOM_ARC = "M 3.324 12.697 A 7.2 7.2 0 0 0 16.676 12.697";
-// Single-ring paths starting at 12 o'clock (10, 2.8): counter-clockwise for remaining% so the
-// faded used arc starts at 12 o'clock and grows clockwise down the right side; clockwise for used%.
-const SINGLE_RING_REMAINING = "M 10 2.8 A 7.2 7.2 0 1 0 10 17.2 A 7.2 7.2 0 1 0 10 2.8";
-const SINGLE_RING_USED = "M 10 2.8 A 7.2 7.2 0 1 1 10 17.2 A 7.2 7.2 0 1 1 10 2.8";
 
 function segmentToneClass(tone: ComposerUsageTone): string {
   if (tone === "error") return "text-destructive";
@@ -74,14 +67,18 @@ function UsageRingGlyph({
   const secondaryFill = summary.secondary
     ? usageLimitDisplayPercent(summary.secondary.remainingPercent, showUsed)
     : 0;
+  const { radius, strokeWidth, dualTopArc, dualBottomArc, singleRingRemaining, singleRingUsed } =
+    COMPOSER_USAGE_RING_GEOMETRY;
 
   if (summary.mode === "dual" && summary.secondary !== null) {
+    const primaryStroke = usageRingArcStroke(primaryFill, "arc");
+    const secondaryStroke = usageRingArcStroke(secondaryFill, "arc");
     return (
       <svg viewBox="0 0 20 20" className="size-[18px]" fill="none" aria-hidden="true">
         <path
-          d={DUAL_TOP_ARC}
+          d={dualTopArc}
           stroke="currentColor"
-          strokeWidth="1.85"
+          strokeWidth={strokeWidth}
           strokeLinecap="round"
           className={
             summary.primary.tone === "error" && primaryFill === 0
@@ -89,21 +86,21 @@ function UsageRingGlyph({
               : "opacity-25"
           }
         />
-        {primaryFill > 0 ? (
+        {primaryStroke !== null ? (
           <path
-            d={DUAL_TOP_ARC}
+            d={dualTopArc}
             stroke="currentColor"
-            strokeWidth="1.85"
+            strokeWidth={strokeWidth}
             strokeLinecap="round"
-            pathLength={100}
-            strokeDasharray={`${Math.max(2, primaryFill)} 101`}
+            strokeDasharray={`${primaryStroke.dashLength} ${primaryStroke.gapLength}`}
+            strokeDashoffset={primaryStroke.dashOffset || undefined}
             className={segmentToneClass(summary.primary.tone)}
           />
         ) : null}
         <path
-          d={DUAL_BOTTOM_ARC}
+          d={dualBottomArc}
           stroke="currentColor"
-          strokeWidth="1.85"
+          strokeWidth={strokeWidth}
           strokeLinecap="round"
           className={
             summary.secondary.tone === "error" && secondaryFill === 0
@@ -111,14 +108,14 @@ function UsageRingGlyph({
               : "opacity-25"
           }
         />
-        {secondaryFill > 0 ? (
+        {secondaryStroke !== null ? (
           <path
-            d={DUAL_BOTTOM_ARC}
+            d={dualBottomArc}
             stroke="currentColor"
-            strokeWidth="1.85"
+            strokeWidth={strokeWidth}
             strokeLinecap="round"
-            pathLength={100}
-            strokeDasharray={`${Math.max(2, secondaryFill)} 101`}
+            strokeDasharray={`${secondaryStroke.dashLength} ${secondaryStroke.gapLength}`}
+            strokeDashoffset={secondaryStroke.dashOffset || undefined}
             className={segmentToneClass(summary.secondary.tone)}
           />
         ) : null}
@@ -142,28 +139,29 @@ function UsageRingGlyph({
     );
   }
 
+  const singleStroke = usageRingArcStroke(primaryFill, "ring");
   return (
     <svg viewBox="0 0 20 20" className="size-[18px]" fill="none" aria-hidden="true">
       <circle
         cx="10"
         cy="10"
-        r="7.2"
+        r={radius}
         stroke="currentColor"
-        strokeWidth="1.85"
+        strokeWidth={strokeWidth}
         className={
           summary.primary.tone === "error" && primaryFill === 0
             ? "text-destructive/45"
             : "opacity-25"
         }
       />
-      {primaryFill > 0 ? (
+      {singleStroke !== null ? (
         <path
-          d={showUsed ? SINGLE_RING_USED : SINGLE_RING_REMAINING}
+          d={showUsed ? singleRingUsed : singleRingRemaining}
           stroke="currentColor"
-          strokeWidth="1.85"
+          strokeWidth={strokeWidth}
           strokeLinecap="round"
-          pathLength={100}
-          strokeDasharray={`${Math.max(2, primaryFill)} 101`}
+          strokeDasharray={`${singleStroke.dashLength} ${singleStroke.gapLength}`}
+          strokeDashoffset={singleStroke.dashOffset || undefined}
           className={segmentToneClass(summary.primary.tone)}
         />
       ) : null}

@@ -1716,6 +1716,64 @@ export function usageLimitDisplayPercent(remaining: number, showUsed: boolean): 
   return showUsed ? 100 - remaining : remaining;
 }
 
+const USAGE_RING_RADIUS = 7.2;
+const USAGE_RING_STROKE_WIDTH = 1.85;
+const USAGE_RING_CIRCUMFERENCE = 2 * Math.PI * USAGE_RING_RADIUS;
+const USAGE_RING_DUAL_ARC_DEGREES = 136;
+const USAGE_RING_DUAL_ARC_LENGTH = (USAGE_RING_DUAL_ARC_DEGREES / 360) * USAGE_RING_CIRCUMFERENCE;
+const USAGE_RING_MIN_ROUND_CAP_DASH = 0.001;
+
+// Top and bottom 136-degree arcs centered at (10, 10) with r = 7.2, both anchored on the left
+// so remaining quota shrinks right-to-left (and the faded used segment grows right-to-left).
+export const COMPOSER_USAGE_RING_GEOMETRY = {
+  radius: USAGE_RING_RADIUS,
+  strokeWidth: USAGE_RING_STROKE_WIDTH,
+  circumference: USAGE_RING_CIRCUMFERENCE,
+  dualArcLength: USAGE_RING_DUAL_ARC_LENGTH,
+  dualTopArc: "M 3.324 7.303 A 7.2 7.2 0 0 1 16.676 7.303",
+  dualBottomArc: "M 3.324 12.697 A 7.2 7.2 0 0 0 16.676 12.697",
+  // Single-ring paths starting at 12 o'clock (10, 2.8): counter-clockwise for remaining% so the
+  // faded used arc starts at 12 o'clock and grows clockwise down the right side; clockwise for used%.
+  singleRingRemaining: "M 10 2.8 A 7.2 7.2 0 1 0 10 17.2 A 7.2 7.2 0 1 0 10 2.8",
+  singleRingUsed: "M 10 2.8 A 7.2 7.2 0 1 1 10 17.2 A 7.2 7.2 0 1 1 10 2.8",
+} as const;
+
+export interface UsageRingStroke {
+  readonly dashLength: number;
+  readonly gapLength: number;
+  readonly dashOffset: number;
+}
+
+/**
+ * Computes round-cap-compensated SVG dash geometry so the painted arc length (including both
+ * `strokeLinecap="round"` semicircles) matches `percent` of the visible track.
+ */
+export function usageRingArcStroke(percent: number, mode: "arc" | "ring"): UsageRingStroke | null {
+  const clamped = Math.max(0, Math.min(100, percent));
+  if (clamped <= 0) return null;
+  const { strokeWidth, dualArcLength, circumference } = COMPOSER_USAGE_RING_GEOMETRY;
+  const pathLength = mode === "arc" ? dualArcLength : circumference;
+  const gapLength = circumference + strokeWidth;
+  if (clamped >= 100) {
+    return { dashLength: pathLength, gapLength, dashOffset: 0 };
+  }
+  if (mode === "arc") {
+    const visualSpan = pathLength + strokeWidth;
+    const dashLength = Math.max(
+      USAGE_RING_MIN_ROUND_CAP_DASH,
+      (clamped / 100) * visualSpan - strokeWidth,
+    );
+    return { dashLength, gapLength, dashOffset: 0 };
+  }
+  // Positive period-wrapped offset aligns the leading round cap to 12 o'clock across web & RN SVG.
+  const dashLength = Math.max(
+    USAGE_RING_MIN_ROUND_CAP_DASH,
+    (clamped / 100) * pathLength - strokeWidth,
+  );
+  const dashOffset = dashLength + gapLength - strokeWidth / 2;
+  return { dashLength, gapLength, dashOffset };
+}
+
 function resetMillis(window: ServerProviderUsageWindow): number | null {
   if (window.resetsAt === undefined) return null;
   const at = Date.parse(window.resetsAt);

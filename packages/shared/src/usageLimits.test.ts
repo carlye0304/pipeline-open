@@ -6,6 +6,7 @@ import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  COMPOSER_USAGE_RING_GEOMETRY,
   type LimitAccount,
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -20,6 +21,7 @@ import {
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
+  usageRingArcStroke,
   resolveComposerUsageLimits,
   resolveNewThreadModelSelection,
   selectUsageWindowsForModel,
@@ -234,6 +236,36 @@ describe("pace", () => {
     expect(usageLimitDisplayPercent(40, true)).toBe(60);
     expect(usageLimitDisplayPercent(100, true)).toBe(0);
     expect(usageLimitDisplayPercent(0, true)).toBe(100);
+  });
+  it("compensates for round stroke caps in dual-arc and single-ring usage gauges", () => {
+    const { strokeWidth, dualArcLength, circumference } = COMPOSER_USAGE_RING_GEOMETRY;
+    expect(usageRingArcStroke(0, "arc")).toBeNull();
+    expect(usageRingArcStroke(0, "ring")).toBeNull();
+
+    const fullArc = usageRingArcStroke(100, "arc")!;
+    expect(fullArc.dashLength).toBeCloseTo(dualArcLength);
+    expect(fullArc.dashOffset).toBe(0);
+
+    // Painted outer span (dashLength + strokeWidth) matches exact percentage of visible track (dualArcLength + strokeWidth).
+    for (const pct of [15, 50, 70, 81, 95]) {
+      const stroke = usageRingArcStroke(pct, "arc")!;
+      expect((stroke.dashLength + strokeWidth) / (dualArcLength + strokeWidth)).toBeCloseTo(
+        pct / 100,
+        4,
+      );
+      expect(stroke.dashOffset).toBe(0);
+    }
+
+    // Closed ring keeps a visible gap even at 96% and wraps its leading round cap cleanly to 12 o'clock.
+    for (const pct of [10, 50, 81, 96]) {
+      const stroke = usageRingArcStroke(pct, "ring")!;
+      expect((stroke.dashLength + strokeWidth) / circumference).toBeCloseTo(pct / 100, 4);
+      expect(stroke.dashOffset).toBeGreaterThan(0);
+      expect(stroke.dashLength + stroke.gapLength - stroke.dashOffset).toBeCloseTo(strokeWidth / 2);
+    }
+    const fullRing = usageRingArcStroke(100, "ring")!;
+    expect(fullRing.dashLength).toBeCloseTo(circumference);
+    expect(fullRing.dashOffset).toBe(0);
   });
   it("places the clock three fifths through a five-hour window with two hours left", () => {
     expect(elapsedShare(window, now)).toBeCloseTo(0.6);

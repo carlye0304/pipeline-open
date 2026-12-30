@@ -3,9 +3,11 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
+  COMPOSER_USAGE_RING_GEOMETRY,
   type ComposerUsageTone,
   resolveComposerUsageLimits,
   usageLimitDisplayPercent,
+  usageRingArcStroke,
 } from "@t3tools/shared/usageLimits";
 import { composerUsageWindowLabel } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react-native";
@@ -16,13 +18,6 @@ import { useResolveClassNames } from "uniwind";
 import { useNowMinuteMs } from "../../lib/clock";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 
-const RADIUS = 7.2;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
-const DUAL_ARC_LENGTH = (136 / 360) * CIRCUMFERENCE;
-const DUAL_TOP_ARC = "M 3.324 7.303 A 7.2 7.2 0 0 1 16.676 7.303";
-const DUAL_BOTTOM_ARC = "M 3.324 12.697 A 7.2 7.2 0 0 0 16.676 12.697";
-const SINGLE_RING_REMAINING = "M 10 2.8 A 7.2 7.2 0 1 0 10 17.2 A 7.2 7.2 0 1 0 10 2.8";
-const SINGLE_RING_USED = "M 10 2.8 A 7.2 7.2 0 1 1 10 17.2 A 7.2 7.2 0 1 1 10 2.8";
 const EMPTY_SOURCES: UsageLimitSourceSnapshots = [];
 
 const colorOf = (style: ReturnType<typeof useResolveClassNames>, fallback: string) =>
@@ -94,9 +89,11 @@ export function ComposerUsageRingButton(props: {
       ? gt`${{ primaryLabel }}: ${{ primaryValue: primaryText }} · ${{ secondaryLabel }}: ${{ secondaryValue: secondaryText }}`
       : gt`${{ primaryLabel }}: ${{ primaryValue: primaryText }}`;
 
-  const primaryArcFill = (Math.max(2, primaryFill) / 100) * DUAL_ARC_LENGTH;
-  const secondaryArcFill = (Math.max(2, secondaryFill) / 100) * DUAL_ARC_LENGTH;
-  const singleCircleFill = (Math.max(2, primaryFill) / 100) * CIRCUMFERENCE;
+  const { radius, strokeWidth, dualTopArc, dualBottomArc, singleRingRemaining, singleRingUsed } =
+    COMPOSER_USAGE_RING_GEOMETRY;
+  const primaryArcStroke = usageRingArcStroke(primaryFill, "arc");
+  const secondaryArcStroke = usageRingArcStroke(secondaryFill, "arc");
+  const singleCircleStroke = usageRingArcStroke(primaryFill, "ring");
 
   return (
     <Pressable
@@ -115,25 +112,26 @@ export function ComposerUsageRingButton(props: {
         {summary.mode === "dual" && summary.secondary !== null ? (
           <>
             <Path
-              d={DUAL_TOP_ARC}
+              d={dualTopArc}
               stroke={
                 summary.primary.tone === "error" && primaryFill === 0 ? palette.error : normalStroke
               }
               strokeOpacity={summary.primary.tone === "error" && primaryFill === 0 ? 0.45 : 0.25}
-              strokeWidth={1.85}
+              strokeWidth={strokeWidth}
               strokeLinecap="round"
             />
-            {primaryFill > 0 ? (
+            {primaryArcStroke !== null ? (
               <Path
-                d={DUAL_TOP_ARC}
+                d={dualTopArc}
                 stroke={primaryColor}
-                strokeWidth={1.85}
+                strokeWidth={strokeWidth}
                 strokeLinecap="round"
-                strokeDasharray={`${primaryArcFill} ${CIRCUMFERENCE}`}
+                strokeDasharray={`${primaryArcStroke.dashLength} ${primaryArcStroke.gapLength}`}
+                strokeDashoffset={primaryArcStroke.dashOffset || undefined}
               />
             ) : null}
             <Path
-              d={DUAL_BOTTOM_ARC}
+              d={dualBottomArc}
               stroke={
                 summary.secondary.tone === "error" && secondaryFill === 0
                   ? palette.error
@@ -142,16 +140,17 @@ export function ComposerUsageRingButton(props: {
               strokeOpacity={
                 summary.secondary.tone === "error" && secondaryFill === 0 ? 0.45 : 0.25
               }
-              strokeWidth={1.85}
+              strokeWidth={strokeWidth}
               strokeLinecap="round"
             />
-            {secondaryFill > 0 ? (
+            {secondaryArcStroke !== null ? (
               <Path
-                d={DUAL_BOTTOM_ARC}
+                d={dualBottomArc}
                 stroke={secondaryColor}
-                strokeWidth={1.85}
+                strokeWidth={strokeWidth}
                 strokeLinecap="round"
-                strokeDasharray={`${secondaryArcFill} ${CIRCUMFERENCE}`}
+                strokeDasharray={`${secondaryArcStroke.dashLength} ${secondaryArcStroke.gapLength}`}
+                strokeDashoffset={secondaryArcStroke.dashOffset || undefined}
               />
             ) : null}
           </>
@@ -160,21 +159,22 @@ export function ComposerUsageRingButton(props: {
             <Circle
               cx={10}
               cy={10}
-              r={RADIUS}
+              r={radius}
               stroke={
                 summary.primary.tone === "error" && primaryFill === 0 ? palette.error : normalStroke
               }
               strokeOpacity={summary.primary.tone === "error" && primaryFill === 0 ? 0.45 : 0.25}
-              strokeWidth={1.85}
+              strokeWidth={strokeWidth}
             />
-            {primaryFill > 0 ? (
+            {singleCircleStroke !== null ? (
               <Path
                 key={showUsed ? "used" : "remaining"}
-                d={showUsed ? SINGLE_RING_USED : SINGLE_RING_REMAINING}
+                d={showUsed ? singleRingUsed : singleRingRemaining}
                 stroke={primaryColor}
-                strokeWidth={1.85}
+                strokeWidth={strokeWidth}
                 strokeLinecap="round"
-                strokeDasharray={`${singleCircleFill} ${CIRCUMFERENCE}`}
+                strokeDasharray={`${singleCircleStroke.dashLength} ${singleCircleStroke.gapLength}`}
+                strokeDashoffset={singleCircleStroke.dashOffset || undefined}
               />
             ) : null}
           </>
