@@ -9,7 +9,10 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
-import type { ComposerContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  type ComposerContextReference,
+  firstLaterAttachmentPosition,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -42,10 +45,6 @@ import {
   formatAttachmentSize,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import {
-  collectComposerContextReferences,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
 import { fileContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
 import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
@@ -357,31 +356,17 @@ export function useComposerAttachmentIntake(input: {
       const storedIds = new Set(addedIds);
       return batch.filter((file) => storedIds.has(file.id));
     };
-    // Inserting a chip through the prompt resets the editor's document, so no captured position
-    // survives a later attachment. Its chip in the prompt marks the place instead.
-    const beforeFirstChip = (ids: ReadonlySet<string>) => {
-      if (ids.size === 0) return undefined;
-      const contextIds = new Set(
-        [...ids].flatMap((id) => [
-          toKindScopedComposerContextId("file", id),
-          toKindScopedComposerContextId("image", id),
-        ]),
-      );
-      const chip = collectComposerContextReferences(promptRef.current).find(({ contextId }) =>
-        contextIds.has(contextId),
-      );
-      return chip && { start: chip.start, end: chip.start, keepsCaret: true };
-    };
     const insertFileReferences = (
       storedFiles: ComposerFileAttachment[],
       later: ReadonlySet<string>,
       selection?: { start: number; end: number },
     ) => {
       if (storedFiles.length > 0) {
+        const before = firstLaterAttachmentPosition(promptRef.current, later);
         insertedAny =
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),
-            beforeFirstChip(later) ?? selection,
+            before === undefined ? selection : { start: before, end: before, keepsCaret: true },
             undefined,
             options?.focus,
           ) || insertedAny;
