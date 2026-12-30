@@ -387,10 +387,18 @@ export function Editor({
     window.clearTimeout(timer.current);
     const next = { operation, line, column, x: rect.left, y: rect.bottom + 5 };
     if (operation === "hover") {
-      if (!request || request.operation === "hover")
+      if (!request || request.operation === "hover" || result.error)
         timer.current = window.setTimeout(() => setRequest(next), 150);
     } else {
       setPointer({ line, column });
+      if (
+        result.error &&
+        request?.operation === operation &&
+        request.line === line &&
+        request.column === column
+      ) {
+        result.refresh();
+      }
       setRequest(next);
     }
   }
@@ -525,6 +533,7 @@ export function Editor({
                       const start =
                         cell.getBoundingClientRect().left +
                         Number.parseFloat(getComputedStyle(cell).paddingLeft);
+                      setRequest(null);
                       setPointer({
                         line,
                         column: Math.max(1, Math.round((event.clientX - start) / 7.2) + 1),

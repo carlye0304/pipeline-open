@@ -146,8 +146,10 @@ export function QuickSearch({
         })
       : null,
   );
+  const trimmed = query.trim();
+  const searching = symbols && Boolean(trimmed) && (trimmed !== text || result.isPending);
   const paths = changed ? data.changes.map((change) => change.path) : data.files;
-  const files = fuzzyFiles(paths, query.trim()).map((path) => ({
+  const files = fuzzyFiles(paths, trimmed).map((path) => ({
     path,
     line: 1,
     column: 1,
@@ -191,7 +193,7 @@ export function QuickSearch({
             placeholder={gt`Find file or symbol`}
             onChange={(event) => setQuery(event.target.value)}
           />
-          {symbols && (result.isPending || result.error) ? (
+          {symbols && (searching || result.error) ? (
             <div className="p-3 text-xs text-muted-foreground">
               {result.error ?? gt`Searching…`}
             </div>

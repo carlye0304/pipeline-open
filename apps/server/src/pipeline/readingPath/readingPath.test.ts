@@ -237,7 +237,7 @@ describe("Code workbench", () => {
       });
       assert.equal(vision.vision[0]?.author, "Alex Chen");
       assert.equal(vision.vision[0]?.name, "b");
-      assert.isAbove(vision.vision[0]?.count ?? 0, 0);
+      assert.equal(vision.vision[0]?.line, 1);
       const search = { ...request, query: "bridge" };
       const all = yield* service.search({ ...search, changed: false });
       assert.sameMembers([...new Set(all.map((hit) => hit.path))], ["a.ts", "bridge.ts"]);
@@ -261,6 +261,114 @@ describe("Code workbench", () => {
         "ReadingPathConflict",
       );
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.live(
+    "lazily resolves definitions, references, and search on large multi-tsconfig workspaces",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "code-large-monorepo-" }),
+        );
+        yield* fs.makeDirectory(path.join(root, "packages", "core", "src"), { recursive: true });
+        yield* fs.makeDirectory(path.join(root, "packages", "filler", "src"), { recursive: true });
+        yield* fs.makeDirectory(path.join(root, "apps", "other", "src"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(root, "tsconfig.json"),
+          JSON.stringify({
+            compilerOptions: {
+              module: "NodeNext",
+              moduleResolution: "NodeNext",
+              allowImportingTsExtensions: true,
+              noEmit: true,
+              paths: {
+                "@acme/core": ["./packages/core/src/index.ts"],
+              },
+            },
+          }),
+        );
+        yield* fs.writeFileString(
+          path.join(root, "apps", "other", "tsconfig.json"),
+          JSON.stringify({ compilerOptions: { noEmit: true } }),
+        );
+        yield* fs.writeFileString(
+          path.join(root, "packages", "core", "src", "paths.ts"),
+          "export function resolvePath(value: string) {\n  return value.trim();\n}\n",
+        );
+        yield* fs.writeFileString(
+          path.join(root, "packages", "core", "src", "index.ts"),
+          'export { resolvePath } from "./paths.ts";\n',
+        );
+        yield* fs.writeFileString(
+          path.join(root, "packages", "core", "src", "sdk.ts"),
+          'import { resolvePath as normalizePath } from "@acme/core";\nexport function boot(dir: string) {\n  return normalizePath(dir);\n}\n',
+        );
+        // Exceed SMALL_TS_PROJECT_LIMIT (400) so candidate-scoped reference lookup is exercised.
+        for (let i = 0; i < 420; i++) {
+          yield* fs.writeFileString(
+            path.join(root, "packages", "filler", "src", `f${i}.ts`),
+            `export const value${i} = ${i};\n`,
+          );
+        }
+        yield* fs.writeFileString(
+          path.join(root, "apps", "other", "src", "unrelated.ts"),
+          "export const unrelated = 1;\n",
+        );
+        yield* createProject(root, []);
+        const service = yield* ReadingPath.ReadingPathService;
+        const workspace = yield* service.workspace({ projectId });
+        const request = { projectId, snapshot: workspace.snapshot };
+
+        const [vision, definition, searchHits] = yield* Effect.all(
+          [
+            service.inspect({
+              ...request,
+              path: "packages/core/src/sdk.ts",
+              operation: "vision",
+              line: 1,
+              column: 1,
+            }),
+            service.inspect({
+              ...request,
+              path: "packages/core/src/sdk.ts",
+              operation: "definition",
+              line: 3,
+              column: 10,
+            }),
+            service.search({
+              ...request,
+              query: "resolvePath",
+              changed: false,
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        assert.equal(vision.engine, "TypeScript");
+        assert.equal(vision.vision[0]?.name, "boot");
+        assert.equal(definition.engine, "TypeScript");
+        assert.equal(definition.definition?.path, "packages/core/src/paths.ts");
+        assert.equal(definition.definition?.line, 1);
+        assert.isTrue(searchHits.some((hit) => hit.path === "packages/core/src/paths.ts"));
+        assert.isTrue(searchHits.some((hit) => hit.path === "packages/core/src/sdk.ts"));
+
+        // Candidate-scoped references on the declaration must find re-exports and aliased calls.
+        const refs = yield* service.inspect({
+          ...request,
+          path: "packages/core/src/paths.ts",
+          operation: "references",
+          line: 1,
+          column: 17,
+        });
+        assert.isTrue(
+          refs.references.some(
+            (hit) => hit.path === "packages/core/src/sdk.ts" && hit.kind === "call",
+          ),
+        );
+        assert.isTrue(refs.references.some((hit) => hit.path === "packages/core/src/index.ts"));
+      }).pipe(Effect.provide(layer)),
   );
 
   it.live(

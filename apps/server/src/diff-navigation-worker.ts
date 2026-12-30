@@ -90,10 +90,52 @@ const MAX_POSTING_ENTRIES = 12_000_000;
 const REBUILD_POSTINGS_THRESHOLD = 256;
 const SATURATED: number[] = [];
 const SMALL_WORKSPACE_STAT_LIMIT = 250;
+const MAX_LANGUAGE_SERVICES = 3;
+const SMALL_TS_PROJECT_LIMIT = 400;
+const MAX_PINNED_ROOT_FILES = 32;
+const MAX_AMBIENT_DTS_FILES = 64;
+const MAX_REFERENCE_CANDIDATE_FILES = 250;
 const IDENTIFIER_CHAR = /[\p{L}\d_$]/u;
 const HAS_NON_ASCII = /[^\x00-\x7f]/;
 const NON_ASCII_CWL = /[\p{Changes_When_Lowercased}--[\x00-\x7f]]/v;
 const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/g;
+
+function hasExactIdentifier(text: string, query: string): boolean {
+  if (!query) return false;
+  let pos = text.indexOf(query);
+  while (pos >= 0) {
+    const leftBlocked = pos > 0 && IDENTIFIER_CHAR.test(text[pos - 1]!);
+    const rightBlocked =
+      pos + query.length < text.length && IDENTIFIER_CHAR.test(text[pos + query.length]!);
+    if (!leftBlocked && !rightBlocked) return true;
+    pos = text.indexOf(query, pos + query.length);
+  }
+  return false;
+}
+
+function moduleStemForPath(repoPath: string): string {
+  const withoutExt = repoPath.replace(/\.[^./]+$/, "");
+  const base = NodePath.posix.basename(withoutExt);
+  if (base === "index") {
+    const parent = NodePath.posix.basename(NodePath.posix.dirname(withoutExt));
+    return parent && parent !== "." ? parent : "";
+  }
+  return base;
+}
+
+function hasDefaultExportModifier(node: ts.Node | undefined): boolean {
+  for (let current = node; current; current = current.parent) {
+    if (ts.isExportAssignment(current)) return true;
+    if (ts.canHaveModifiers(current)) {
+      const modifiers = ts.getModifiers(current);
+      if (modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)) {
+        return true;
+      }
+    }
+    if (ts.isStatement(current)) break;
+  }
+  return false;
+}
 
 function readDecodedFile(file: string): string | undefined {
   let buf: Buffer;
@@ -238,38 +280,84 @@ function project(workspace: Workspace) {
     return ts.sys.readFile(file);
   }
   let supportedAbsolute: string[] | undefined;
-  const services = new Map<string, ts.LanguageService>();
-  function language(path: string) {
+  let nestedConfigDirs: string[] | undefined;
+  interface LanguageSession {
+    readonly service: ts.LanguageService;
+    readonly ensureFile: (file: string) => void;
+    readonly prepareReferences: (
+      file: string,
+      currentPath: string,
+      queries: readonly string[],
+      moduleStem?: string,
+    ) => void;
+    readonly dispose: () => void;
+  }
+  const services = new Map<string, LanguageSession>();
+  function getNestedConfigDirs() {
+    if (nestedConfigDirs) return nestedConfigDirs;
+    nestedConfigDirs = [];
+    for (const f of files) {
+      if (f === "tsconfig.json" || f.endsWith("/tsconfig.json")) {
+        nestedConfigDirs.push(NodePath.dirname(absolute(f)));
+      }
+    }
+    return nestedConfigDirs;
+  }
+  function language(path: string): LanguageSession {
     const file = absolute(path);
     const config = ts.findConfigFile(NodePath.dirname(file), readable);
     const root = config ? NodePath.dirname(config) : cwd;
     const cached = services.get(root);
-    if (cached) return cached;
+    if (cached) {
+      services.delete(root);
+      services.set(root, cached);
+      return cached;
+    }
     supportedAbsolute ??= files.filter((f) => supported.test(f)).map(absolute);
     const raw = config ? ts.readConfigFile(config, read).config : undefined;
+    // Parse compiler options, `extends`, and explicit `files` without eagerly scanning the entire
+    // monorepo; roots are added lazily per inspected file so large workspaces stay within heap limits.
     const parsed = ts.parseJsonConfigFileContent(
       raw ?? {},
       {
         useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
         readFile: read,
         fileExists: readable,
-        readDirectory: (dir) => {
-          const prefix = dir + NodePath.sep;
-          return supportedAbsolute!.filter((f) => f.startsWith(prefix));
-        },
+        readDirectory: () => [],
       },
       root,
       { allowJs: true, noEmit: true },
       config,
     );
-    const names = new Set(parsed.fileNames);
-    const rootPrefix = root + NodePath.sep;
-    for (const full of supportedAbsolute) if (full.startsWith(rootPrefix)) names.add(full);
+    const rootPrefix = root.endsWith(NodePath.sep) ? root : root + NodePath.sep;
+    const childPrefixes = getNestedConfigDirs()
+      .filter((dir) => dir !== root && dir.startsWith(rootPrefix))
+      .map((dir) => (dir.endsWith(NodePath.sep) ? dir : dir + NodePath.sep));
+    const scopedFiles = supportedAbsolute.filter(
+      (full) =>
+        full.startsWith(rootPrefix) &&
+        !childPrefixes.some((childPrefix) => full.startsWith(childPrefix)),
+    );
+    const ambientDts = [
+      ...new Set([
+        ...parsed.fileNames.filter((f) => /\.d\.[cm]?ts$/i.test(f) && readable(f)),
+        ...scopedFiles.filter((f) => /\.d\.[cm]?ts$/i.test(f) && !isTestChangedFile(relative(f))),
+      ]),
+    ].slice(0, MAX_AMBIENT_DTS_FILES);
+    const pinnedRoots = new Set<string>();
+    let referenceRoots: readonly string[] = [];
     const host: ts.LanguageServiceHost = {
       getCompilationSettings: () => parsed.options,
       getCurrentDirectory: () => root,
       getDefaultLibFileName: ts.getDefaultLibFilePath,
-      getScriptFileNames: () => [...names],
+      getScriptFileNames: () => {
+        if (referenceRoots.length === 0) {
+          return ambientDts.length === 0
+            ? [...pinnedRoots]
+            : [...new Set([...ambientDts, ...pinnedRoots])];
+        }
+        return [...new Set([...ambientDts, ...pinnedRoots, ...referenceRoots])];
+      },
       getScriptVersion: (name) => String(ts.sys.getModifiedTime?.(name)?.getTime() ?? 0),
       getScriptSnapshot: (name) => {
         const text = read(name);
@@ -279,13 +367,54 @@ function project(workspace: Workspace) {
       fileExists: readable,
     };
     const service = ts.createLanguageService(host);
-    services.set(root, service);
-    if (services.size > 3) {
+    function ensureFile(targetFile: string) {
+      if (pinnedRoots.has(targetFile)) {
+        pinnedRoots.delete(targetFile);
+        pinnedRoots.add(targetFile);
+        return;
+      }
+      if (pinnedRoots.size > 0 && service.getProgram()?.getSourceFile(targetFile)) {
+        return;
+      }
+      pinnedRoots.add(targetFile);
+      while (pinnedRoots.size > MAX_PINNED_ROOT_FILES) {
+        const oldest = pinnedRoots.values().next().value;
+        if (!oldest) break;
+        pinnedRoots.delete(oldest);
+      }
+    }
+    function prepareReferences(
+      targetFile: string,
+      currentPath: string,
+      queries: readonly string[],
+      moduleStem?: string,
+    ) {
+      ensureFile(targetFile);
+      if (scopedFiles.length <= SMALL_TS_PROJECT_LIMIT) {
+        referenceRoots = scopedFiles;
+        return;
+      }
+      referenceRoots = findCandidateTsFiles(
+        queries,
+        rootPrefix,
+        currentPath,
+        MAX_REFERENCE_CANDIDATE_FILES,
+        moduleStem,
+      );
+    }
+    const session: LanguageSession = {
+      service,
+      ensureFile,
+      prepareReferences,
+      dispose: () => service.dispose(),
+    };
+    services.set(root, session);
+    if (services.size > MAX_LANGUAGE_SERVICES) {
       const oldest = services.keys().next().value!;
       services.get(oldest)?.dispose();
       services.delete(oldest);
     }
-    return service;
+    return session;
   }
   function location(
     path: string,
@@ -842,6 +971,75 @@ function project(workspace: Workspace) {
     }
     return rows;
   }
+  function findCandidateTsFiles(
+    queries: readonly string[],
+    rootPrefix: string,
+    currentPath: string,
+    maxFiles: number,
+    moduleStem?: string,
+  ): string[] {
+    const uniqueQueries = [...new Set(queries.filter(Boolean))];
+    if (uniqueQueries.length === 0 && !moduleStem) return [];
+    const dirCache = new Map<string, boolean>();
+    const idx = ensureSearchIndex(dirCache);
+    refreshBeforeSearch(idx, false, dirCache);
+    const candidateIds = new Set<number>();
+    for (const query of uniqueQueries) {
+      const ids = selectCandidates(idx, query.toLowerCase(), false, HAS_NON_ASCII.test(query));
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i]!;
+        if (supported.test(idx.paths[id]!) && idx.absolutes[id]!.startsWith(rootPrefix)) {
+          candidateIds.add(id);
+        }
+      }
+    }
+    if (moduleStem) {
+      const ids = selectCandidates(
+        idx,
+        moduleStem.toLowerCase(),
+        false,
+        HAS_NON_ASCII.test(moduleStem),
+      );
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i]!;
+        if (supported.test(idx.paths[id]!) && idx.absolutes[id]!.startsWith(rootPrefix)) {
+          candidateIds.add(id);
+        }
+      }
+    }
+    const parts = currentPath.split("/");
+    const packagePrefix =
+      (parts[0] === "packages" || parts[0] === "apps") && parts.length > 2
+        ? `${parts[0]}/${parts[1]}/`
+        : parts.length > 1
+          ? `${parts[0]}/`
+          : "";
+    const priority = (id: number) => {
+      const repoPath = idx.paths[id]!;
+      if (changed.has(repoPath)) return 0;
+      const inPackage = packagePrefix !== "" && repoPath.startsWith(packagePrefix);
+      const isTest = isTestChangedFile(repoPath);
+      if (inPackage && !isTest) return 1;
+      if (!isTest) return 2;
+      if (inPackage) return 3;
+      return 4;
+    };
+    const ordered = [...candidateIds].sort((a, b) => priority(a) - priority(b) || a - b);
+    const matched: string[] = [];
+    for (let i = 0; i < ordered.length && matched.length < maxFiles; i++) {
+      const id = ordered[i]!;
+      const text = loadAndIndexFile(idx, id, false, undefined, dirCache, false);
+      if (!text) continue;
+      if (
+        uniqueQueries.some((query) => hasExactIdentifier(text, query)) ||
+        (moduleStem !== undefined && moduleStem !== "" && text.includes(moduleStem))
+      ) {
+        matched.push(idx.absolutes[id]!);
+      }
+    }
+    return matched;
+  }
+
   function inspect(input: typeof InspectRequest.Type): Inspection {
     const { path, line, column, operation } = input;
     const file = absolute(path);
@@ -909,54 +1107,12 @@ function project(workspace: Workspace) {
         references: hits.filter((hit) => hit !== definition),
       };
     }
-    const service = language(path);
-    const program = service.getProgram();
-    const current = program?.getSourceFile(file);
-    if (!current || !lines[line - 1] || column > source.length + 1) return empty;
-    const position = current.getPositionOfLineAndCharacter(line - 1, column - 1);
-    function locate(
-      entry: ts.DocumentSpan,
-      reference?: ts.ReferencedSymbolEntry,
-    ): CodeLocation | null {
-      const path = relative(entry.fileName);
-      const doc = program?.getSourceFile(entry.fileName);
-      if (!doc || !allowed.has(path)) return null;
-      const at = doc.getLineAndCharacterOfPosition(entry.textSpan.start);
-      const start = doc.getPositionOfLineAndCharacter(at.line, 0);
-      const end = doc.text.indexOf("\n", start);
-      return location(
-        path,
-        at.line + 1,
-        at.character + 1,
-        doc.text.slice(start, end < 0 ? undefined : end),
-        reference ? usageKind(nodeAt(doc, entry.textSpan.start), reference) : undefined,
-      );
-    }
-    function references(at: number, declaration?: ts.DocumentSpan) {
-      const rows = new Map<string, CodeLocation>();
-      for (const group of service.findReferences(file, at) ?? []) {
-        for (const entry of group.references) {
-          if (
-            entry.fileName === declaration?.fileName &&
-            entry.textSpan.start === declaration.textSpan.start
-          )
-            continue;
-          const hit = locate(entry, entry);
-          if (!hit || (entry.isDefinition && !hit.imported)) continue;
-          rows.set(hit.path + ":" + hit.line + ":" + hit.column, hit);
-        }
-      }
-      if (name && operation !== "vision") {
-        for (const hit of search({ query: name, changed: false }, "supplemental"))
-          rows.set(hit.path + ":" + hit.line + ":" + hit.column, hit);
-      }
-      const hits = [...rows.values()];
-      if (operation !== "vision")
-        hits.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.column - b.column);
-      return hits;
-    }
     const result = { ...empty, engine: "TypeScript" as const };
+    // Vision only supplies declaration positions for inline blame/usages buttons; parse just this
+    // file's AST so opening a file never triggers a full TypeScript program build.
     if (operation === "vision") {
+      if (!text) return result;
+      const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
       const vision: Inspection["vision"][number][] = [];
       function visit(node: ts.Node) {
         if (vision.length >= 35) return;
@@ -973,44 +1129,107 @@ function project(workspace: Workspace) {
           node.name &&
           ts.isIdentifier(node.name)
         ) {
-          const at = node.name.getStart(current);
-          const loc = current!.getLineAndCharacterOfPosition(at);
+          const at = node.name.getStart(sourceFile);
+          const loc = sourceFile.getLineAndCharacterOfPosition(at);
           vision.push({
             name: node.name.text,
             line: loc.line + 1,
             column: loc.character + 1,
-            count: references(at).length,
+            count: 0,
           });
         }
         ts.forEachChild(node, visit);
       }
-      visit(current);
+      visit(sourceFile);
       return { ...result, vision };
+    }
+    const session = language(path);
+    session.ensureFile(file);
+    const { service } = session;
+    const initialProgram = service.getProgram();
+    const current = initialProgram?.getSourceFile(file);
+    if (!current || !lines[line - 1] || column > source.length + 1) return empty;
+    const position = current.getPositionOfLineAndCharacter(line - 1, column - 1);
+    function locate(
+      entry: ts.DocumentSpan,
+      activeProgram: ts.Program | undefined,
+      reference?: ts.ReferencedSymbolEntry,
+    ): CodeLocation | null {
+      const repoPath = relative(entry.fileName);
+      const doc = activeProgram?.getSourceFile(entry.fileName);
+      if (!doc || !allowed.has(repoPath)) return null;
+      const at = doc.getLineAndCharacterOfPosition(entry.textSpan.start);
+      const start = doc.getPositionOfLineAndCharacter(at.line, 0);
+      const end = doc.text.indexOf("\n", start);
+      return location(
+        repoPath,
+        at.line + 1,
+        at.character + 1,
+        doc.text.slice(start, end < 0 ? undefined : end),
+        reference ? usageKind(nodeAt(doc, entry.textSpan.start), reference) : undefined,
+      );
+    }
+    function references(at: number, declaration?: ts.DocumentSpan) {
+      const rows = new Map<string, CodeLocation>();
+      const groups = service.findReferences(file, at) ?? [];
+      const activeProgram = service.getProgram();
+      for (const group of groups) {
+        for (const entry of group.references) {
+          if (
+            entry.fileName === declaration?.fileName &&
+            entry.textSpan.start === declaration.textSpan.start
+          )
+            continue;
+          const hit = locate(entry, activeProgram, entry);
+          if (!hit || (entry.isDefinition && !hit.imported)) continue;
+          rows.set(hit.path + ":" + hit.line + ":" + hit.column, hit);
+        }
+      }
+      if (name) {
+        for (const hit of search({ query: name, changed: false }, "supplemental"))
+          rows.set(hit.path + ":" + hit.line + ":" + hit.column, hit);
+      }
+      const hits = [...rows.values()];
+      hits.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.column - b.column);
+      return hits;
     }
     const span = service
       .getDefinitionAtPosition(file, position)
       ?.find((entry) => allowed.has(relative(entry.fileName)));
-    const definition = span ? locate(span) : null;
-    const doc = span && program?.getSourceFile(span.fileName);
+    const definition = span ? locate(span, initialProgram) : null;
+    const doc = span && initialProgram?.getSourceFile(span.fileName);
+    const definitionNode = span && doc ? nodeAt(doc, span.textSpan.start) : undefined;
+    const symbolInfo =
+      definitionNode && initialProgram
+        ? describeSymbol(definitionNode, initialProgram.getTypeChecker())
+        : {};
     const info = service.getQuickInfoAtPosition(file, position);
     const declaration =
       definition?.path === path &&
       definition.line === line &&
       column >= definition.column &&
       column < definition.column + name.length;
+    const needsReferences =
+      operation === "references" || (operation === "definition" && declaration);
+    let referenceHits: CodeLocation[] = [];
+    if (needsReferences) {
+      const definitionName =
+        definitionNode && ts.isIdentifier(definitionNode) ? definitionNode.text : "";
+      const queries = definitionName && definitionName !== name ? [name, definitionName] : [name];
+      const isDefault =
+        hasDefaultExportModifier(definitionNode) || /\bexport\s+default\b/.test(source);
+      const stem = isDefault ? moduleStemForPath(definition?.path ?? path) : undefined;
+      session.prepareReferences(file, path, queries, stem);
+      referenceHits = references(position, span).slice(0, 500);
+    }
     return {
       ...result,
       definition,
       ...(definition ? { declarationPath: definition.path } : {}),
-      ...(span && doc && program
-        ? describeSymbol(nodeAt(doc, span.textSpan.start), program.getTypeChecker())
-        : {}),
+      ...symbolInfo,
       signature: ts.displayPartsToString(info?.displayParts).slice(0, 900),
       documentation: ts.displayPartsToString(info?.documentation).slice(0, 600),
-      references:
-        operation === "references" || (operation === "definition" && declaration)
-          ? references(position, span).slice(0, 500)
-          : [],
+      references: referenceHits,
     };
   }
   return {
@@ -1048,7 +1267,10 @@ NodeWorkerThreads.parentPort?.on("message", ({ id, input, workspace }: Navigatio
     }
     const value = "query" in input ? cached.search(input) : cached.inspect(input);
     NodeWorkerThreads.parentPort?.postMessage({ id, value }, []);
-  } catch {
-    NodeWorkerThreads.parentPort?.postMessage({ id, value: null }, []);
+  } catch (error) {
+    NodeWorkerThreads.parentPort?.postMessage(
+      { id, error: error instanceof Error ? error.message : String(error) },
+      [],
+    );
   }
 });
