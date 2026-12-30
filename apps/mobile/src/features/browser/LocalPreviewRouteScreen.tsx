@@ -14,7 +14,7 @@ import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
-import { localPreviewUrlForDevice } from "./browserTabs";
+import { localPreviewUrlForDevice } from "@t3tools/client-runtime/mobile-browser-tabs";
 import { TunnelWebView, type TunnelNavigation, type TunnelWebViewRef } from "./TunnelWebView";
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{

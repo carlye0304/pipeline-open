@@ -7,7 +7,7 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
+import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
@@ -246,6 +246,7 @@ export function mergeOlderHistoryIntoProjection(
     !projection.runs.find((run) => run.id === anchor?.item.runId)?.completedAt
       ? { workAnchorId: work.anchorId }
       : undefined;
+  let isTurnItemVisible: ((item: OrchestrationV2TurnItem) => boolean) | undefined;
   for (const pageRow of olderItems) {
     if (
       work &&
@@ -268,17 +269,18 @@ export function mergeOlderHistoryIntoProjection(
       // pending request cards outside the visible window; their history page shows them.
       if (currentItem !== undefined) {
         if (
-          (currentItem.type !== "run_interrupt_request" &&
-            currentItem.type !== "approval_request" &&
-            currentItem.type !== "user_input_request") ||
-          !isOrchestrationV2TurnItemVisible({
-            item: currentItem,
-            runs: projection.runs,
-            attempts: projection.attempts,
-            items: projection.turnItems,
-          })
-        )
+          currentItem.type !== "run_interrupt_request" &&
+          currentItem.type !== "approval_request" &&
+          currentItem.type !== "user_input_request"
+        ) {
           continue;
+        }
+        isTurnItemVisible ??= createOrchestrationV2TurnItemVisibility({
+          runs: projection.runs,
+          attempts: projection.attempts,
+          items: projection.turnItems,
+        });
+        if (!isTurnItemVisible(currentItem)) continue;
         row = { ...row, item: currentItem };
       }
       // A rollback can arrive before a history page for rows outside the loaded window.
@@ -348,6 +350,159 @@ export function mergeOlderHistoryIntoProjection(
     turnItems,
     visibleTurnItems: renumberVisible(visible),
   };
+}
+
+/**
+ * Merges a sequence of contiguous older history pages (ordered newest-page first, as returned
+ * when paging backwards) in one linear pass instead of rebuilding the full projection per page.
+ */
+export function mergeOlderHistoryPagesIntoProjection(
+  projection: OrchestrationV2ThreadProjection,
+  pages: ReadonlyArray<{
+    readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+    readonly subagents?: ReadonlyArray<OrchestrationV2Subagent> | undefined;
+    readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage> | undefined;
+  }>,
+): OrchestrationV2ThreadProjection {
+  if (pages.length === 0) return projection;
+  const mergeSequentially = () => {
+    let next = projection;
+    for (const page of pages) {
+      next = mergeRestoredHistoryMessagesIntoProjection(
+        mergeOlderMessagesIntoProjection(
+          mergeOlderSubagentsIntoProjection(
+            mergeOlderHistoryIntoProjection(next, page.items),
+            page.subagents,
+          ),
+          page.messages,
+        ),
+        page.items,
+      );
+    }
+    return next;
+  };
+  if (pages.length === 1) return mergeSequentially();
+
+  const isOwnRow = (row: OrchestrationV2ProjectedTurnItem) =>
+    row.sourceThreadId === projection.thread.id;
+  let allOwn = projection.visibleTurnItems.every(isOwnRow);
+  if (allOwn) {
+    for (const page of pages) {
+      if (!page.items.every(isOwnRow)) {
+        allOwn = false;
+        break;
+      }
+    }
+  }
+  const keyOf = allOwn ? sourceItemKey : projectedItemKey;
+  const existingVisibleKeys = new Set(projection.visibleTurnItems.map(keyOf));
+
+  // Fast single-pass merge when pages are disjoint from each other and the current visible window.
+  // Any overlap (e.g. backfilled run_interrupt_request or live turn items arriving mid-pagination)
+  // falls back to page-by-page merging to preserve exact interleaving.
+  const seenItemKeys = new Set<string>();
+  const seenSourceItemIds = new Set<string>();
+  const seenSubagentIds = new Set<string>();
+  const dedupedSubagentsByPage: Array<Array<OrchestrationV2Subagent>> = new Array(pages.length);
+  const seenMessageIds = new Set<string>();
+  const dedupedMessagesByPage: Array<Array<OrchestrationV2ConversationMessage>> = new Array(
+    pages.length,
+  );
+
+  for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
+    const page = pages[pageIndex]!;
+    const pageItemKeys = new Set<string>();
+    const pageSourceItemIds = new Set<string>();
+    for (const row of page.items) {
+      const key = keyOf(row);
+      if (seenItemKeys.has(key) || existingVisibleKeys.has(key)) {
+        return mergeSequentially();
+      }
+      if (seenSourceItemIds.has(row.sourceItemId)) {
+        return mergeSequentially();
+      }
+      pageItemKeys.add(key);
+      pageSourceItemIds.add(row.sourceItemId);
+    }
+    for (const key of pageItemKeys) seenItemKeys.add(key);
+    for (const id of pageSourceItemIds) seenSourceItemIds.add(id);
+
+    const keptSubagents: Array<OrchestrationV2Subagent> = [];
+    if (page.subagents !== undefined) {
+      for (const agent of page.subagents) {
+        if (seenSubagentIds.has(agent.id)) continue;
+        seenSubagentIds.add(agent.id);
+        keptSubagents.push(agent);
+      }
+    }
+    dedupedSubagentsByPage[pageIndex] = keptSubagents;
+
+    const keptMessages: Array<OrchestrationV2ConversationMessage> = [];
+    const pageMessageIds = new Set<string>();
+    if (page.messages !== undefined) {
+      for (const message of page.messages) {
+        if (seenMessageIds.has(message.id)) return mergeSequentially();
+        if (pageMessageIds.has(message.id)) continue;
+        pageMessageIds.add(message.id);
+        keptMessages.push(message);
+      }
+    }
+    dedupedMessagesByPage[pageIndex] = keptMessages;
+    for (const row of page.items) {
+      if (row.visibility !== "local" && row.sourceThreadId !== projection.thread.id) continue;
+      if (
+        (row.item.type === "user_message" || row.item.type === "assistant_message") &&
+        row.item.textOmitted !== true
+      ) {
+        if (seenMessageIds.has(row.item.messageId)) return mergeSequentially();
+        pageMessageIds.add(row.item.messageId);
+      }
+    }
+    for (const id of pageMessageIds) seenMessageIds.add(id);
+  }
+
+  const combinedItems: Array<OrchestrationV2ProjectedTurnItem> = [];
+  const combinedSubagents: Array<OrchestrationV2Subagent> = [];
+  const allMessages: Array<OrchestrationV2ConversationMessage> = [];
+  for (let pageIndex = pages.length - 1; pageIndex >= 0; pageIndex -= 1) {
+    for (const row of pages[pageIndex]!.items) combinedItems.push(row);
+    for (const agent of dedupedSubagentsByPage[pageIndex]!) combinedSubagents.push(agent);
+    for (const message of dedupedMessagesByPage[pageIndex]!) allMessages.push(message);
+  }
+
+  let withHistory = mergeOlderHistoryIntoProjection(projection, combinedItems);
+  if (withHistory.turnItems.length > projection.turnItems.length) {
+    // Preserve sequential page-by-page append order for turnItems (newest page first) so
+    // first-hit scans such as pending background work match sequential merging identically.
+    const addedById = new Map<string, OrchestrationV2TurnItem>();
+    for (let i = projection.turnItems.length; i < withHistory.turnItems.length; i += 1) {
+      const item = withHistory.turnItems[i]!;
+      addedById.set(item.id, item);
+    }
+    const orderedTurnItems = projection.turnItems.slice();
+    for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
+      for (const row of pages[pageIndex]!.items) {
+        const added = addedById.get(row.sourceItemId);
+        if (added !== undefined) {
+          addedById.delete(row.sourceItemId);
+          orderedTurnItems.push(added);
+        }
+      }
+    }
+    for (const remaining of addedById.values()) orderedTurnItems.push(remaining);
+    withHistory = { ...withHistory, turnItems: orderedTurnItems };
+  }
+
+  return mergeRestoredHistoryMessagesIntoProjection(
+    mergeOlderMessagesIntoProjection(
+      mergeOlderSubagentsIntoProjection(
+        withHistory,
+        combinedSubagents.length > 0 ? combinedSubagents : undefined,
+      ),
+      allMessages.length > 0 ? allMessages : undefined,
+    ),
+    combinedItems,
+  );
 }
 
 /** Adds the records of older subagents; a record already held is newer and stays. */
@@ -720,13 +875,22 @@ export function applyHistoryRangeMeta(
     // Any part of a gap inside one run stays inside it.
     const sameRun =
       "runId" in stretch && stretch.runId !== undefined ? { runId: stretch.runId } : {};
-    const inside = (row: OrchestrationV2ProjectedTurnItem) =>
-      row.item.ordinal > afterOrdinal && row.item.ordinal < ordinal;
-    const firstCovered = range.find(inside);
-    const lastCovered = range.findLast(inside);
+    let firstCovered: OrchestrationV2ProjectedTurnItem | undefined;
+    let lastCovered: OrchestrationV2ProjectedTurnItem | undefined;
+    let hasAtOrBeforeStart = false;
+    let hasAtOrAfterEnd = false;
+    for (const row of range) {
+      const rowOrdinal = row.item.ordinal;
+      if (rowOrdinal <= afterOrdinal) hasAtOrBeforeStart = true;
+      if (rowOrdinal >= ordinal) hasAtOrAfterEnd = true;
+      if (rowOrdinal > afterOrdinal && rowOrdinal < ordinal) {
+        if (firstCovered === undefined) firstCovered = row;
+        lastCovered = row;
+      }
+    }
     const requested = cursor === requestCursor && page.detached !== true;
-    const coversStart = reachesStart || range.some((row) => row.item.ordinal <= afterOrdinal);
-    const coversEnd = requested || range.some((row) => row.item.ordinal >= ordinal);
+    const coversStart = reachesStart || hasAtOrBeforeStart;
+    const coversEnd = requested || hasAtOrAfterEnd;
 
     if (top) {
       if (reachesStart || requested || firstCovered !== undefined) {

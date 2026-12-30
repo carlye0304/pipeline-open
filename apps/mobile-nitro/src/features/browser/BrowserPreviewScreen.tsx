@@ -16,7 +16,11 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { BrowserTabMenu } from "./BrowserTabMenu.tsx";
-import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs.ts";
+import {
+  browserTabTitle,
+  browserTabUrl,
+  latestBrowserTab,
+} from "@t3tools/client-runtime/mobile-browser-tabs";
 import { openLocalPreview } from "./openLocalPreview.ts";
 import {
   type PreviewPictureInPictureState,

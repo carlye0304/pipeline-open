@@ -13,7 +13,10 @@ import {
   diffHighlightTraceId,
   traceDiffHighlight,
 } from "../diffs/nativeReviewDiffTrace";
-import type { NativeReviewDiffFile, NativeReviewDiffSource } from "../diffs/nativeReviewDiffTypes";
+import type {
+  NativeReviewDiffFile,
+  NativeReviewDiffSource,
+} from "@t3tools/client-runtime/native-review-diff-types";
 import type { ReviewParsedDiff, ReviewRenderableFile } from "../review/reviewModel";
 import type { pullRequestTarget } from "./usePullRequestDiff";
 

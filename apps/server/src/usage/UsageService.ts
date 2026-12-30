@@ -368,46 +368,95 @@ export const make = Effect.gen(function* () {
 
   // Without them usage still adds up, only not how much of it T3 Code ran. An imported session ran
   // elsewhere until T3 Code resumes it, and then a run attempt names it.
-  const readT3Sessions = sql<{ readonly sessionId: string; readonly driver: string | null }>`
-    SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS "sessionId", driver
-    FROM orchestration_v2_projection_provider_threads
-    WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
-      AND COALESCE(thread_id, '') NOT LIKE 'import:%'
-      AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
-    UNION
-    SELECT json_extract(payload_json, '$.nativeConversationHeadRef.nativeId'), driver
-    FROM orchestration_v2_projection_provider_threads
-    WHERE json_extract(payload_json, '$.nativeConversationHeadRef.nativeId') IS NOT NULL
-      AND COALESCE(thread_id, '') NOT LIKE 'import:%'
-      AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
-    UNION
-    -- A thread that moved on to a new session only names the last one. Its attempts keep the rest.
-    SELECT json_extract(attempt.payload_json, '$.nativeThreadId'), provider_thread.driver
-    FROM orchestration_v2_projection_run_attempts AS attempt
-    LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
-      ON provider_thread.provider_thread_id = attempt.provider_thread_id
-    WHERE json_extract(attempt.payload_json, '$.nativeThreadId') IS NOT NULL
-  `.pipe(
-    readOnly,
-    Effect.map((rows) => {
-      const t3Sessions = new Set<string>();
-      const t3ProviderSessions = new Map<UsageProviderKind, Set<string>>();
-      for (const { sessionId, driver } of rows) {
-        t3Sessions.add(sessionId);
-        const reader = driver === null ? undefined : readersByDriver.get(driver);
-        const recordedId = reader?.sessionIdOf?.(sessionId);
-        if (reader === undefined || recordedId === undefined) continue;
-        const ids = t3ProviderSessions.get(reader.provider);
-        if (ids === undefined) t3ProviderSessions.set(reader.provider, new Set([recordedId]));
-        else ids.add(recordedId);
-      }
-      return { t3Sessions, t3ProviderSessions };
-    }),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Could not read which sessions Pipeline ran", cause).pipe(Effect.as({})),
-    ),
-    Effect.withSpan("UsageService.readT3Sessions"),
-  );
+  let cachedT3Sessions: {
+    readonly connection: unknown;
+    readonly dataVersion: number;
+    readonly writes: number;
+    readonly result: {
+      readonly t3Sessions: Set<string>;
+      readonly t3ProviderSessions: Map<UsageProviderKind, Set<string>>;
+    };
+  } | null = null;
+  const readT3Sessions = sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const tx = yield* Effect.serviceOption(sql.transactionService);
+        let version: {
+          readonly connection: unknown;
+          readonly dataVersion: number;
+          readonly writes: number;
+        } | null = null;
+        if (Option.isSome(tx) && tx.value[1] === 0) {
+          const [probe] = yield* sql<{ readonly dataVersion: number; readonly writes: number }>`
+            SELECT data_version AS "dataVersion", total_changes() AS writes FROM pragma_data_version
+          `;
+          if (probe !== undefined) {
+            version = {
+              connection: tx.value[0],
+              dataVersion: probe.dataVersion,
+              writes: probe.writes,
+            };
+            if (
+              cachedT3Sessions !== null &&
+              cachedT3Sessions.connection === version.connection &&
+              cachedT3Sessions.dataVersion === version.dataVersion &&
+              cachedT3Sessions.writes === version.writes
+            ) {
+              return cachedT3Sessions.result;
+            }
+          }
+        }
+        const rows = yield* sql<{ readonly sessionId: string; readonly driver: string | null }>`
+          SELECT
+            (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId') END) AS "sessionId",
+            driver
+          FROM orchestration_v2_projection_provider_threads
+          WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId') END) IS NOT NULL
+            AND COALESCE(thread_id, '') NOT LIKE 'import:%'
+            AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
+          UNION
+          SELECT
+            (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeConversationHeadRef.nativeId') END),
+            driver
+          FROM orchestration_v2_projection_provider_threads
+          WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeConversationHeadRef.nativeId') END) IS NOT NULL
+            AND COALESCE(thread_id, '') NOT LIKE 'import:%'
+            AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
+          UNION
+          -- A thread that moved on to a new session only names the last one. Its attempts keep the rest.
+          SELECT
+            (CASE WHEN json_valid(attempt.payload_json) THEN json_extract(attempt.payload_json, '$.nativeThreadId') END),
+            provider_thread.driver
+          FROM orchestration_v2_projection_run_attempts AS attempt
+          LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
+            ON provider_thread.provider_thread_id = attempt.provider_thread_id
+          WHERE (CASE WHEN json_valid(attempt.payload_json) THEN json_extract(attempt.payload_json, '$.nativeThreadId') END) IS NOT NULL
+        `;
+        const t3Sessions = new Set<string>();
+        const t3ProviderSessions = new Map<UsageProviderKind, Set<string>>();
+        for (const { sessionId, driver } of rows) {
+          t3Sessions.add(sessionId);
+          const reader = driver === null ? undefined : readersByDriver.get(driver);
+          const recordedId = reader?.sessionIdOf?.(sessionId);
+          if (reader === undefined || recordedId === undefined) continue;
+          const ids = t3ProviderSessions.get(reader.provider);
+          if (ids === undefined) t3ProviderSessions.set(reader.provider, new Set([recordedId]));
+          else ids.add(recordedId);
+        }
+        const result = { t3Sessions, t3ProviderSessions };
+        if (version !== null) {
+          cachedT3Sessions = { ...version, result };
+        }
+        return result;
+      }),
+    )
+    .pipe(
+      readOnly,
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not read which sessions Pipeline ran", cause).pipe(Effect.as({})),
+      ),
+      Effect.withSpan("UsageService.readT3Sessions"),
+    );
   const hostScope = hostEnvironment[DESKTOP_HOST_SCOPE_ENV]?.trim();
   // A mount or a directory's on-disk name does not change under a running server.
   // A miss is not cached: the directory may not exist yet.

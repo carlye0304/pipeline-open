@@ -82,6 +82,7 @@ import {
   EMPTY_THREAD_HISTORY_META,
   holdsHistoryCursor,
   mergeOlderHistoryIntoProjection,
+  mergeOlderHistoryPagesIntoProjection,
   mergeOlderMessagesIntoProjection,
   mergeOlderSubagentsIntoProjection,
   mergeRestoredHistoryMessagesIntoProjection,
@@ -1582,44 +1583,56 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 let projection = latest.data.value;
                 let history = latest.history;
                 let pageCursor = activeCursor;
-                for (const entry of pages) {
-                  const placed = fromGap || entry.detached === true;
-                  history =
-                    workAnchorId !== undefined
-                      ? { ...history, expanded: true }
-                      : placed
-                        ? {
-                            ...applyHistoryRangeMeta(
-                              history,
-                              projection.visibleTurnItems,
-                              entry,
-                              pageCursor,
-                            ),
-                            loading: keepPaging,
-                          }
-                        : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
-                  projection = mergeRestoredHistoryMessagesIntoProjection(
-                    mergeOlderMessagesIntoProjection(
-                      mergeOlderSubagentsIntoProjection(
-                        mergeOlderHistoryIntoProjection(
-                          projection,
-                          entry.items,
-                          workAnchorId === undefined
-                            ? undefined
-                            : {
-                                anchorId: workAnchorId,
-                                nextCursor: entry.nextCursor,
-                                ...(entry.deferredTurn === true ? { deferredTurn: true } : {}),
-                              },
-                          placed,
+                const canBatchContiguous =
+                  pages.length > 1 &&
+                  workAnchorId === undefined &&
+                  !fromGap &&
+                  pages.every((entry) => entry.detached !== true);
+                if (canBatchContiguous) {
+                  for (const entry of pages) {
+                    history = { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
+                  }
+                  projection = mergeOlderHistoryPagesIntoProjection(projection, pages);
+                } else {
+                  for (const entry of pages) {
+                    const placed = fromGap || entry.detached === true;
+                    history =
+                      workAnchorId !== undefined
+                        ? { ...history, expanded: true }
+                        : placed
+                          ? {
+                              ...applyHistoryRangeMeta(
+                                history,
+                                projection.visibleTurnItems,
+                                entry,
+                                pageCursor,
+                              ),
+                              loading: keepPaging,
+                            }
+                          : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
+                    projection = mergeRestoredHistoryMessagesIntoProjection(
+                      mergeOlderMessagesIntoProjection(
+                        mergeOlderSubagentsIntoProjection(
+                          mergeOlderHistoryIntoProjection(
+                            projection,
+                            entry.items,
+                            workAnchorId === undefined
+                              ? undefined
+                              : {
+                                  anchorId: workAnchorId,
+                                  nextCursor: entry.nextCursor,
+                                  ...(entry.deferredTurn === true ? { deferredTurn: true } : {}),
+                                },
+                            placed,
+                          ),
+                          entry.subagents,
                         ),
-                        entry.subagents,
+                        entry.messages,
                       ),
-                      entry.messages,
-                    ),
-                    entry.items,
-                  );
-                  pageCursor = entry.nextCursor ?? pageCursor;
+                      entry.items,
+                    );
+                    pageCursor = entry.nextCursor ?? pageCursor;
+                  }
                 }
                 return [
                   { _tag: "loaded" },

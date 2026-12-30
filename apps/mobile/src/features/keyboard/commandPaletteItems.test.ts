@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { filterCommandPaletteItems, type CommandPaletteItem } from "./commandPaletteItems";
+import {
+  filterCommandPaletteItems,
+  type CommandPaletteItem,
+} from "@t3tools/client-runtime/mobile-command-palette";
 
 const NOW = Date.UTC(2026, 9, 23);
 

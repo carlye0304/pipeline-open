@@ -82,7 +82,7 @@ import {
   nextPaletteIndex,
   type CommandPaletteItem,
   type CommandPaletteResult,
-} from "./commandPaletteItems";
+} from "@t3tools/client-runtime/mobile-command-palette";
 import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";

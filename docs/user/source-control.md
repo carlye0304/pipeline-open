@@ -60,7 +60,7 @@ Select **Cancel** during **Push** or **Commit & push** to stop the action. This 
 
 Use the **Code** workbench (web/desktop) to inspect working-tree and branch changes against your base ref in **In-Editor Review**, **Unified Diff**, **Pure Source**, or **Markdown Preview** mode, or inspect turn-level changes on mobile.
 
-- **Commit links**: Links to local commits open inside Pipeline (follows **Settings → Diffs → Open pull requests in Pipeline**; `Cmd/Ctrl+Click` opens in browser).
+- **Commit links**: Links to local commits open inside Pipeline (follows **Settings → Diffs & pull requests → Open pull requests in Pipeline**; `Cmd/Ctrl+Click` opens in browser).
 - **Multi-repo projects**: Use the repository switcher in the Code workbench file tree and expand per-repo rows in thread details. See [Projects with several repositories](./multi-repo-projects.md).
 
 ## Create, review, and merge pull requests

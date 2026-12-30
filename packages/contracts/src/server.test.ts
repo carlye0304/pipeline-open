@@ -571,7 +571,6 @@ describe("model capability profiles", () => {
             localTracingEnabled: false,
             otlpTracesEnabled: false,
             otlpMetricsEnabled: false,
-            otlpLogsEnabled: false,
           },
           sparseSettings: {},
           modelCapabilityProfiles: rawProfiles,
@@ -902,7 +901,6 @@ describe("sparse ServerSettings wire encoding", () => {
       localTracingEnabled: false,
       otlpTracesEnabled: false,
       otlpMetricsEnabled: false,
-      otlpLogsEnabled: false,
     },
   };
 

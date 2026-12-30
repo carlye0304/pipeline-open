@@ -184,20 +184,66 @@ export function sourceIdentity(
   return (fingerprint) => find(fingerprintKey(fingerprint));
 }
 
-function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly UsageBucket[] {
-  const providerSources = summary.sources.filter(
-    (entry) => entry.fingerprint.provider === source.fingerprint.provider,
-  );
-  return summary.buckets.filter(
-    (bucket) =>
-      bucket.provider === source.fingerprint.provider &&
-      (bucket.sourcePath === source.fingerprint.resolvedHomePath ||
-        (bucket.sourcePath === undefined && providerSources.length === 1)),
+type SummaryBucketIndex = {
+  readonly byProviderAndPath: ReadonlyMap<
+    UsageProviderKind,
+    ReadonlyMap<string, ReadonlyArray<UsageBucket>>
+  >;
+};
+
+function buildSummaryBucketIndex(summary: UsageSummary): SummaryBucketIndex {
+  const singleSourcePathByProvider = new Map<UsageProviderKind, string | null>();
+  for (const entry of summary.sources) {
+    const provider = entry.fingerprint.provider;
+    if (singleSourcePathByProvider.has(provider)) {
+      singleSourcePathByProvider.set(provider, null);
+    } else {
+      singleSourcePathByProvider.set(provider, entry.fingerprint.resolvedHomePath);
+    }
+  }
+  const byProviderAndPath = new Map<UsageProviderKind, Map<string, Array<UsageBucket>>>();
+  for (const bucket of summary.buckets) {
+    const resolvedPath =
+      bucket.sourcePath ?? singleSourcePathByProvider.get(bucket.provider) ?? null;
+    if (resolvedPath === null) continue;
+    let byPath = byProviderAndPath.get(bucket.provider);
+    if (byPath === undefined) {
+      byPath = new Map();
+      byProviderAndPath.set(bucket.provider, byPath);
+    }
+    let list = byPath.get(resolvedPath);
+    if (list === undefined) {
+      list = [bucket];
+      byPath.set(resolvedPath, list);
+    } else {
+      list.push(bucket);
+    }
+  }
+  return { byProviderAndPath };
+}
+
+function bucketsForSourceIndexed(
+  index: SummaryBucketIndex,
+  source: UsageSource,
+): ReadonlyArray<UsageBucket> {
+  return (
+    index.byProviderAndPath
+      .get(source.fingerprint.provider)
+      ?.get(source.fingerprint.resolvedHomePath) ?? []
   );
 }
 
 function bucketKey(bucket: UsageBucket): string {
-  return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
+  return `${bucket.day}\u0000${bucket.hourStart === undefined ? "0" : `1\u0000${bucket.hourStart}`}\u0000${bucket.provider}\u0000${bucket.model}`;
+}
+
+function sameModelFilter(a: UsageSummary["modelFilter"], b: UsageSummary["modelFilter"]): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((value, index) => value === b[index]);
+  }
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function claimSources(
@@ -211,21 +257,26 @@ function claimSources(
 } {
   const ownerScanByFingerprint = new Map<
     string,
-    { environment: EnvironmentUsage; source: UsageSource }
+    { environment: EnvironmentUsage; source: UsageSource; readAtMs: number }
   >();
   const seenBucketKeysByFingerprint = new Map<string, Set<string>>();
   const supplementalBucketsByEnvironment = new Map<EnvironmentId, Set<UsageBucket>>();
   const sessionsByFingerprint = new Map<string, number>();
   const duplicates: string[] = [];
 
-  const ordered = [...environments].sort(
-    (a, b) =>
-      (Date.parse(b.summary.readAt) || 0) - (Date.parse(a.summary.readAt) || 0) ||
-      a.environmentId.localeCompare(b.environmentId),
-  );
+  const orderedEntries = environments
+    .map((environment) => ({
+      environment,
+      readAtMs: Date.parse(environment.summary.readAt),
+    }))
+    .sort(
+      (a, b) =>
+        (b.readAtMs || 0) - (a.readAtMs || 0) ||
+        a.environment.environmentId.localeCompare(b.environment.environmentId),
+    );
 
   for (const status of ["ok", "partial", "failed"] as const) {
-    for (const environment of ordered) {
+    for (const { environment, readAtMs } of orderedEntries) {
       for (const source of environment.summary.sources) {
         if (source.status !== status) continue;
         const key = sourceKey(source.fingerprint);
@@ -233,14 +284,24 @@ function claimSources(
           duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
           continue;
         }
-        ownerScanByFingerprint.set(key, { environment, source });
+        ownerScanByFingerprint.set(key, { environment, source, readAtMs });
         sessionsByFingerprint.set(key, source.distinctSessions);
       }
     }
   }
 
+  const summaryIndexes = new WeakMap<UsageSummary, SummaryBucketIndex>();
+  const getSummaryIndex = (summary: UsageSummary) => {
+    let index = summaryIndexes.get(summary);
+    if (index === undefined) {
+      index = buildSummaryBucketIndex(summary);
+      summaryIndexes.set(summary, index);
+    }
+    return index;
+  };
+
   // Keep cells unique to newer partial scans; aggregates cannot reconcile overlapping records without double-counting.
-  for (const environment of ordered) {
+  for (const { environment, readAtMs } of orderedEntries) {
     for (const source of environment.summary.sources) {
       if (source.status !== "partial") continue;
       const key = sourceKey(source.fingerprint);
@@ -248,21 +309,26 @@ function claimSources(
       // A scan under another model filter counts different records, so its cells are not missing ones.
       if (
         owner?.source.status !== "ok" ||
-        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
-        JSON.stringify(environment.summary.modelFilter) !==
-          JSON.stringify(owner.environment.summary.modelFilter)
+        readAtMs <= owner.readAtMs ||
+        !sameModelFilter(environment.summary.modelFilter, owner.environment.summary.modelFilter)
       ) {
         continue;
       }
       let seen = seenBucketKeysByFingerprint.get(key);
       if (seen === undefined) {
-        seen = new Set(bucketsForSource(owner.environment.summary, owner.source).map(bucketKey));
+        seen = new Set<string>();
+        for (const bucket of bucketsForSourceIndexed(
+          getSummaryIndex(owner.environment.summary),
+          owner.source,
+        )) {
+          seen.add(bucketKey(bucket));
+        }
         seenBucketKeysByFingerprint.set(key, seen);
       }
       const supplemental =
         supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
       let added = false;
-      for (const bucket of bucketsForSource(environment.summary, source)) {
+      for (const bucket of bucketsForSourceIndexed(getSummaryIndex(environment.summary), source)) {
         const cell = bucketKey(bucket);
         if (seen.has(cell)) continue;
         seen.add(cell);
@@ -297,7 +363,7 @@ function ownedContribution(
   readonly sessionsByProvider: ReadonlyMap<UsageProviderKind, number>;
 } {
   const ownedProviders = new Set<UsageProviderKind>();
-  const ownedSources = new Set<string>();
+  const ownedSourcesByProvider = new Map<UsageProviderKind, Set<string>>();
   const sessionsByProvider = new Map<UsageProviderKind, number>();
   for (const source of environment.summary.sources) {
     if (source.status === "missing") continue;
@@ -307,7 +373,12 @@ function ownedContribution(
     if (ownerScanByFingerprint.get(key)?.source === source) {
       const provider = source.fingerprint.provider;
       ownedProviders.add(provider);
-      ownedSources.add(`${provider}\u0000${source.fingerprint.resolvedHomePath}`);
+      let paths = ownedSourcesByProvider.get(provider);
+      if (paths === undefined) {
+        paths = new Set<string>();
+        ownedSourcesByProvider.set(provider, paths);
+      }
+      paths.add(source.fingerprint.resolvedHomePath);
       // Count distinct sessions per directory; bucket sums overcount sessions spanning days/models.
       sessionsByProvider.set(
         provider,
@@ -316,13 +387,16 @@ function ownedContribution(
       );
     }
   }
+  if (ownedProviders.size === 0 && supplementalBuckets.size === 0) {
+    return { buckets: [], sessionsByProvider };
+  }
   return {
     buckets: environment.summary.buckets.filter(
       (bucket) =>
         supplementalBuckets.has(bucket) ||
         (bucket.sourcePath === undefined
           ? ownedProviders.has(bucket.provider)
-          : ownedSources.has(`${bucket.provider}\u0000${bucket.sourcePath}`)),
+          : (ownedSourcesByProvider.get(bucket.provider)?.has(bucket.sourcePath) ?? false)),
     ),
     sessionsByProvider,
   };

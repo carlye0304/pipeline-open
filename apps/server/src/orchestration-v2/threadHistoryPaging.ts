@@ -492,11 +492,33 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
         : !hasNonBlankAsyncAssistant && terminalBlankFallbackIndex >= 0
           ? terminalBlankFallbackIndex
           : runRows.length;
+    let unreadCalls = 0;
+    let rowByUnreadEntry: Map<TurnFoldReplyEntry, Row> | undefined;
     const onUnread =
       onUnreadRow === undefined
         ? undefined
-        : (entry: TurnFoldReplyEntry) =>
-            onUnreadRow(runRows[replyEntryRowIndex[replyEntries.indexOf(entry)]!]!);
+        : (entry: TurnFoldReplyEntry) => {
+            if (rowByUnreadEntry !== undefined) {
+              const row = rowByUnreadEntry.get(entry);
+              if (row !== undefined) onUnreadRow(row);
+              return;
+            }
+            unreadCalls += 1;
+            if (unreadCalls > 4) {
+              rowByUnreadEntry = new Map();
+              for (let i = 0; i < replyEntries.length; i += 1) {
+                const candidate = replyEntries[i]!;
+                if (candidate.kind === "work" && candidate.unread === true) {
+                  rowByUnreadEntry.set(candidate, runRows[replyEntryRowIndex[i]!]!);
+                }
+              }
+              const row = rowByUnreadEntry.get(entry);
+              if (row !== undefined) onUnreadRow(row);
+              return;
+            }
+            const replyIndex = replyEntries.indexOf(entry);
+            if (replyIndex >= 0) onUnreadRow(runRows[replyEntryRowIndex[replyIndex]!]!);
+          };
     const retainedAssistantIds = new Set(
       selectRetainedTurnFoldAssistantIds(replyEntries, onUnread),
     );

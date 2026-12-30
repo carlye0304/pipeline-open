@@ -258,7 +258,6 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     HOME: home,
     USERPROFILE: home,
     PATH: [path.join(baseDir, "bin"), hostEnvironment.PATH ?? ""].join(":"),
-    OTEL_SDK_DISABLED: "true",
     T3CODE_DEV_SEED: "0",
     T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     ...SCENARIO_MACHINE_ENV,

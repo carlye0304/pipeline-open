@@ -62,42 +62,70 @@ export function useThreadFindPositionReader({
           },
           m,
         );
-      const entryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
+      const entryById = new Map<
+        string,
+        { readonly entry: TimelineEntry; readonly index: number }
+      >();
+      const firstByTurnFoldRun = new Map<
+        RunId,
+        { readonly entry: TimelineEntry; readonly index: number }
+      >();
+      const firstByAttemptFold = new Map<
+        string,
+        { readonly entry: TimelineEntry; readonly index: number }
+      >();
+      for (let index = 0; index < timelineEntries.length; index += 1) {
+        const entry = timelineEntries[index]!;
+        entryById.set(entry.id, { entry, index });
+        const eligible =
+          entry.kind === "proposed-plan" ||
+          (entry.kind === "message" && entry.message.role === "assistant");
+        if (!eligible) continue;
+        const turnFoldRunId = foldRunIds.get(entry.id);
+        if (turnFoldRunId !== undefined && !firstByTurnFoldRun.has(turnFoldRunId)) {
+          firstByTurnFoldRun.set(turnFoldRunId, { entry, index });
+        }
+        const entryRunId =
+          entry.kind === "message" ? entry.message.runId : entry.proposedPlan.runId;
+        const attemptId = entry.attempt?.id;
+        if (entryRunId !== null && attemptId !== undefined) {
+          const key = `${entryRunId}\0${attemptId}`;
+          if (!firstByAttemptFold.has(key)) {
+            firstByAttemptFold.set(key, { entry, index });
+          }
+        }
+      }
+      const rowIndexById = new Map<string, number>();
+      for (let index = 0; index < rows.length; index += 1) {
+        const id = rows[index]!.id;
+        if (!rowIndexById.has(id)) rowIndexById.set(id, index);
+      }
       return readThreadFindPosition(
         timelineViewportElement,
         query,
         (rowId) => {
-          const rowIndex = rows.findIndex((row) => row.id === rowId);
+          const startRowIndex = rowIndexById.get(rowId) ?? 0;
           // Folds keep some plans and replies visible below them, so the earliest entry wins.
-          const earlier = (a: TimelineEntry | undefined, b: TimelineEntry) =>
-            a && timelineEntries.indexOf(a) < timelineEntries.indexOf(b) ? a : b;
-          let folded: TimelineEntry | undefined;
-          for (const row of rows.slice(Math.max(0, rowIndex))) {
+          let folded: { readonly entry: TimelineEntry; readonly index: number } | undefined;
+          for (let i = startRowIndex; i < rows.length; i += 1) {
+            const row = rows[i]!;
             if (row.kind !== "turn-fold" && row.kind !== "attempt-fold") {
-              const entry = entryById.get(row.id);
-              if (entry && (entry.kind === "message" || entry.kind === "proposed-plan"))
-                return earlier(folded, entry).id;
+              const found = entryById.get(row.id);
+              if (
+                found &&
+                (found.entry.kind === "message" || found.entry.kind === "proposed-plan")
+              ) {
+                return folded && folded.index < found.index ? folded.entry.id : found.entry.id;
+              }
               continue;
             }
-            const entry = timelineEntries.find((entry) => {
-              const runId =
-                row.kind === "turn-fold"
-                  ? foldRunIds.get(entry.id)
-                  : entry.kind === "message"
-                    ? entry.message.runId
-                    : entry.kind === "proposed-plan"
-                      ? entry.proposedPlan.runId
-                      : null;
-              return (
-                runId === row.runId &&
-                (entry.kind === "proposed-plan" ||
-                  (entry.kind === "message" && entry.message.role === "assistant")) &&
-                (row.kind !== "attempt-fold" || entry.attempt?.id === row.attemptId)
-              );
-            });
-            if (entry) folded = earlier(folded, entry);
+            const found =
+              row.kind === "turn-fold"
+                ? firstByTurnFoldRun.get(row.runId)
+                : firstByAttemptFold.get(`${row.runId}\0${row.attemptId}`);
+            if (found && (!folded || found.index < folded.index)) folded = found;
           }
-          return folded?.id;
+          return folded?.entry.id;
         },
         contentInsetEndAdjustment,
       );

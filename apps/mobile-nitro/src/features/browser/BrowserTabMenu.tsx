@@ -18,7 +18,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { alert } from "../../ui/uikit.ts";
 import { RoundButton } from "./BrowserChrome.tsx";
-import { browserTabUrl, loopbackUrlForDevice } from "./browserTabs.ts";
+import { browserTabUrl, loopbackUrlForDevice } from "@t3tools/client-runtime/mobile-browser-tabs";
 
 const APPEARANCES = [
   {

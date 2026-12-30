@@ -32,6 +32,8 @@ See [Install Pipeline](./install.md#command-line) for installation (`curl -fsSL 
 | `pipeline thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `settle`, `unsettle`, `list`; supports `--wait`, `--json`, `--worktree`, `--local`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-pipeline-thread). |
 | `pipeline project`  | Manage projects on the host (e.g. `pipeline project add <path> --track <folder>`).                                                                                                                                                                                |
 | `pipeline workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                                                            |
+| `pipeline usage`    | Inspect usage summaries and rate limits (`limits`, `tokens`, `cost`). See [Usage and limits](./usage.md).                                                                                                                                                         |
+| `pipeline mcp`      | Print the local MCP endpoint URL for outside agents (`pipeline mcp url`). See [Outside agents (MCP)](./outside-agents.md).                                                                                                                                        |
 
 ## Environments, auth, themes, and policy
 

@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/terminal";
 import { expect, it, vi } from "vite-plus/test";
 
-import { createTerminalOutputWriter } from "./terminalOutputWriter";
+import { createTerminalOutputWriter } from "@t3tools/client-runtime/mobile-terminal-output-writer";
 
 function append(
   state: typeof EMPTY_TERMINAL_BUFFER_STATE,

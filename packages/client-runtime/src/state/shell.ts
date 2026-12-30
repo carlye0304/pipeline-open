@@ -163,6 +163,32 @@ export function createEnvironmentShellAtoms<R, E>(
   };
 }
 
+export function createSnapshotThreadLookup(): <T extends { readonly id: string }>(
+  threads: ReadonlyArray<T> | undefined,
+  threadId: T["id"],
+) => T | undefined {
+  const threadsByIdCache = new WeakMap<
+    ReadonlyArray<{ readonly id: string }>,
+    ReadonlyMap<string, unknown>
+  >();
+  return <T extends { readonly id: string }>(
+    threads: ReadonlyArray<T> | undefined,
+    threadId: T["id"],
+  ): T | undefined => {
+    if (threads === undefined) return undefined;
+    let index = threadsByIdCache.get(threads);
+    if (index === undefined) {
+      const map = new Map<string, T>();
+      for (const candidate of threads) {
+        if (!map.has(candidate.id)) map.set(candidate.id, candidate);
+      }
+      index = map;
+      threadsByIdCache.set(threads, index);
+    }
+    return index.get(threadId) as T | undefined;
+  };
+}
+
 export {
   EMPTY_SHELL_STATE,
   type EnvironmentShellState,

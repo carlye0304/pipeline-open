@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { createShakeDetector } from "./shakeDetector";
+import { createShakeDetector } from "@t3tools/shared/shakeDetector";
 
 it("ignores consecutive high samples from a single bump", () => {
   const shaken = createShakeDetector();

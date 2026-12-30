@@ -140,25 +140,84 @@ export const buildFeedbackTrace = (input: {
     });
 
   // Tool calls go first, oldest first, so the messages of every turn stay.
-  while (entries.length > MAX_ENTRIES) {
-    const tool = entries.findIndex((entry) => entry.type === "tool");
-    entries.splice(tool === -1 ? 0 : tool, 1);
+  let kept = entries;
+  if (kept.length > MAX_ENTRIES) {
     truncated = true;
+    const excess = kept.length - MAX_ENTRIES;
+    let toolCount = 0;
+    for (const entry of kept) {
+      if (entry.type === "tool") toolCount += 1;
+    }
+    let dropTools = Math.min(excess, toolCount);
+    let dropNonTools = excess - dropTools;
+    const next: Entry[] = [];
+    for (const entry of kept) {
+      if (entry.type === "tool") {
+        if (dropTools > 0) {
+          dropTools -= 1;
+          continue;
+        }
+      } else if (dropNonTools > 0) {
+        dropNonTools -= 1;
+        continue;
+      }
+      next.push(entry);
+    }
+    kept = next;
   }
-  const trace = (): FeedbackTrace => ({
-    turns: runs.length,
-    textTurns: new Set(entries.filter((entry) => entry.text !== undefined).map((e) => e.turn)).size,
-    truncated,
-    entries,
-  });
-  while (bytes(trace()) > FEEDBACK_TRACE_MAX_BYTES) {
+
+  const textCountByTurn = new Map<number, number>();
+  const entryBytes = new Array<number>(kept.length);
+  let entriesTotalBytes = 0;
+  for (let i = 0; i < kept.length; i += 1) {
+    const entry = kept[i]!;
+    if (entry.text !== undefined) {
+      textCountByTurn.set(entry.turn, (textCountByTurn.get(entry.turn) ?? 0) + 1);
+    }
+    const size = Buffer.byteLength(JSON.stringify(entry));
+    entryBytes[i] = size;
+    entriesTotalBytes += size;
+  }
+  const traceBytes = (activeCount: number) =>
+    bytes({
+      turns: runs.length,
+      textTurns: textCountByTurn.size,
+      truncated,
+      entries: [],
+    }) +
+    entriesTotalBytes +
+    (activeCount > 1 ? activeCount - 1 : 0);
+
+  let head = 0;
+  let nextTextIndex = 0;
+  while (traceBytes(kept.length - head) > FEEDBACK_TRACE_MAX_BYTES) {
     truncated = true;
-    const withText = entries.findIndex((entry) => entry.text !== undefined);
-    if (withText === -1) entries.shift();
-    else {
-      const { text: _dropped, ...rest } = entries[withText]!;
-      entries[withText] = rest;
+    if (nextTextIndex < head) nextTextIndex = head;
+    while (nextTextIndex < kept.length && kept[nextTextIndex]!.text === undefined) {
+      nextTextIndex += 1;
+    }
+    if (nextTextIndex === kept.length) {
+      if (head >= kept.length) break;
+      entriesTotalBytes -= entryBytes[head]!;
+      head += 1;
+    } else {
+      const { text: _dropped, ...rest } = kept[nextTextIndex]!;
+      kept[nextTextIndex] = rest;
+      const prevSize = entryBytes[nextTextIndex]!;
+      const nextSize = Buffer.byteLength(JSON.stringify(rest));
+      entryBytes[nextTextIndex] = nextSize;
+      entriesTotalBytes += nextSize - prevSize;
+      const remaining = (textCountByTurn.get(rest.turn) ?? 1) - 1;
+      if (remaining <= 0) textCountByTurn.delete(rest.turn);
+      else textCountByTurn.set(rest.turn, remaining);
+      nextTextIndex += 1;
     }
   }
-  return trace();
+  const finalEntries = head === 0 ? kept : kept.slice(head);
+  return {
+    turns: runs.length,
+    textTurns: textCountByTurn.size,
+    truncated,
+    entries: finalEntries,
+  };
 };

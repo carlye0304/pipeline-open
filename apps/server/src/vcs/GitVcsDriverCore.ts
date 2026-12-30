@@ -469,25 +469,35 @@ function splitReviewPatch(patch: string): string[] {
 
 // Whether the header of a patch section names exactly this file. Without a rename the a/ and b/
 // tokens have equal length, even with spaces or C quoting.
-function reviewSectionNamesFile(section: string, file: ReviewDiffFileStat): boolean {
-  const rename =
-    /^.*\n(?:(?:old|new) mode \d+\n)*similarity index \d+%\nrename from (.*)\nrename to (.*)\n/.exec(
-      section,
-    );
-  if (rename !== null || file.previousPath !== null) {
-    return (
-      rename !== null &&
-      unquoteGitPatchPath(rename[1]!) === file.previousPath &&
-      unquoteGitPatchPath(rename[2]!) === file.path
-    );
+const REVIEW_SECTION_RENAME_RE =
+  /^.*\n(?:(?:old|new) mode \d+\n)*similarity index \d+%\nrename from (.*)\nrename to (.*)\n/;
+
+function reviewFilePathKey(path: string, previousPath: string | null): string {
+  return previousPath === null ? `0\0${path}` : `1\0${previousPath}\0${path}`;
+}
+
+function reviewSectionKey(section: string): string | null {
+  const rename = REVIEW_SECTION_RENAME_RE.exec(section);
+  if (rename !== null) {
+    return reviewFilePathKey(unquoteGitPatchPath(rename[2]!), unquoteGitPatchPath(rename[1]!));
   }
   const header = section.slice("diff --git ".length, section.indexOf("\n"));
   const middle = Math.floor(header.length / 2);
-  return (
-    header[middle] === " " &&
-    unquoteGitPatchPath(header.slice(0, middle)) === `a/${file.path}` &&
-    unquoteGitPatchPath(header.slice(middle + 1)) === `b/${file.path}`
-  );
+  if (header[middle] !== " ") return null;
+  const oldPath = unquoteGitPatchPath(header.slice(0, middle));
+  const newPath = unquoteGitPatchPath(header.slice(middle + 1));
+  if (!oldPath.startsWith("a/") || !newPath.startsWith("b/")) return null;
+  const path = oldPath.slice(2);
+  return newPath.slice(2) === path ? reviewFilePathKey(path, null) : null;
+}
+
+function indexReviewPatchSections(sections: ReadonlyArray<string>): ReadonlyMap<string, string> {
+  const byKey = new Map<string, string>();
+  for (const section of sections) {
+    const key = reviewSectionKey(section);
+    if (key !== null && !byKey.has(key)) byKey.set(key, section);
+  }
+  return byKey;
 }
 
 function diffAppendedReviewFiles(
@@ -1421,8 +1431,6 @@ function parseGitCheckoutProgressLine(
   return { percent: Math.max(0, Math.min(100, percent)), completed, total };
 }
 
-const OUTPUT_LINE_SEPARATOR = /\r\n|\r|\n/;
-
 // With --output-indicator-new=~ only added lines start with "~". Records end at LF alone: a bare
 // CR is content, and Git takes one after the marker run as the whitespace that ends it.
 const ADDED_CONFLICT_BOUNDARY = /(?:^|\n)~(<+|>+)(?=[ \t\r\n])/g;
@@ -1453,6 +1461,7 @@ const conflictMarkerSize = (attribute: string | undefined) => {
 const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const lenientUtf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const gb18030Decoder = new TextDecoder("gb18030", { ignoreBOM: true });
+const eucKrDecoder = new TextDecoder("euc-kr", { ignoreBOM: true });
 
 // A byte cap can cut the last UTF-8 character; that tail is not evidence of another encoding.
 const decodeStrictUtf8 = (bytes: Uint8Array, truncated: boolean): string => {
@@ -1486,10 +1495,13 @@ const decodeUtf8OrLegacy = (
     return decodeStrictUtf8(bytes, truncated);
   } catch {
     // Check for invalid bytes before flushing a character split by the output cap.
-    const decoder =
-      legacy === "gb18030" && !truncated
+    const decoder = !truncated
+      ? legacy === "gb18030"
         ? gb18030Decoder
-        : new TextDecoder(legacy, { ignoreBOM: true });
+        : legacy === "euc-kr"
+          ? eucKrDecoder
+          : new TextDecoder(legacy, { ignoreBOM: true })
+      : new TextDecoder(legacy, { ignoreBOM: true });
     const fallback = decoder.decode(bytes, { stream: truncated });
     if (fallback.includes("\uFFFD")) return lenientUtf8Decoder.decode(bytes);
     return truncated ? fallback + decoder.decode() : fallback;
@@ -1530,12 +1542,12 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
       start = end;
     }
     if (group.length > 0) groups.push(group);
-    let text = "";
+    const parts: Array<string> = [];
     for (const [groupIndex, lines] of groups.entries()) {
       const isTruncated = (index: number) =>
         truncated && groupIndex === groups.length - 1 && index === lines.length - 1;
       if (lines.length === 1 && isUtf8Line(lines[0]!, isTruncated(0))) {
-        text += decodeStrictUtf8(lines[0]!, isTruncated(0));
+        parts.push(decodeStrictUtf8(lines[0]!, isTruncated(0)));
         continue;
       }
       // The old and new file versions in a diff section may use different encodings.
@@ -1561,9 +1573,9 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
         new: detectors.new.encoding(),
       };
       for (const [index, line] of lines.entries())
-        text += decodeUtf8OrLegacy(line, isTruncated(index), legacy[sideOf(line)]);
+        parts.push(decodeUtf8OrLegacy(line, isTruncated(index), legacy[sideOf(line)]));
     }
-    return text;
+    return parts.join("");
   }
 };
 
@@ -1590,14 +1602,22 @@ const collectOutput = Effect.fnUntraced(function* (
 
   // Git redraws progress with bare CR; treat it as a line break.
   const emitCompleteLines = Effect.fnUntraced(function* (flush: boolean) {
-    let separator = OUTPUT_LINE_SEPARATOR.exec(lineBuffer);
-    while (separator) {
-      const line = lineBuffer.slice(0, separator.index);
-      lineBuffer = lineBuffer.slice(separator.index + separator[0].length);
-      if (line.length > 0 && onLine) {
-        yield* onLine(line);
+    let cursor = 0;
+    const len = lineBuffer.length;
+    for (let i = 0; i < len; i += 1) {
+      const code = lineBuffer.charCodeAt(i);
+      if (code === 13 || code === 10) {
+        if (i > cursor && onLine) {
+          yield* onLine(lineBuffer.slice(cursor, i));
+        }
+        if (code === 13 && i + 1 < len && lineBuffer.charCodeAt(i + 1) === 10) {
+          i += 1;
+        }
+        cursor = i + 1;
       }
-      separator = OUTPUT_LINE_SEPARATOR.exec(lineBuffer);
+    }
+    if (cursor > 0) {
+      lineBuffer = cursor === len ? "" : lineBuffer.slice(cursor);
     }
 
     if (flush) {
@@ -9363,7 +9383,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       let modes: [string | null, string | null] = [null, null];
       let binary = false;
       let hunks = false;
-      for (const line of section.split("\n")) {
+      for (let lineStart = 0; lineStart <= section.length;) {
+        const newline = section.indexOf("\n", lineStart);
+        const lineEnd = newline === -1 ? section.length : newline;
+        const line = section.slice(lineStart, lineEnd);
         if (line.startsWith("@@")) {
           hunks = true;
           break;
@@ -9378,6 +9401,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           else if (mode[1] === "new") modes[1] = mode[2]!;
           else modes = mode[1] === "new file" ? ["000000", mode[2]!] : [mode[2]!, "000000"];
         } else if (/^Binary files .* differ$/.test(line)) binary = true;
+        if (newline === -1) break;
+        lineStart = newline + 1;
       }
       if (binary !== content.binary || (oids === null && hunks)) return false;
       // No mode in the header: Git saw the same mode on both sides.
@@ -9434,11 +9459,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       restat: Effect.Effect<ReadonlyArray<ReviewDiffFileStat>, E, R>,
       env?: NodeJS.ProcessEnv,
     ) {
-      const sections = splitReviewPatch(patch);
+      const sectionsByKey = indexReviewPatchSections(splitReviewPatch(patch));
       const shown = files.map((file) =>
         file.fingerprint === undefined
           ? undefined
-          : sections.find((section) => reviewSectionNamesFile(section, file)),
+          : sectionsByKey.get(reviewFilePathKey(file.path, file.previousPath)),
       );
       const unconfirmed = ({ fingerprint: _stale, ...file }: ReviewDiffFileStat) => file;
       if (shown.every((section) => section === undefined)) return files.map(unconfirmed);
@@ -9458,14 +9483,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ],
         { concurrency: 2 },
       );
+      const afterKeys = new Set<string>();
+      for (const next of after) {
+        afterKeys.add(
+          `${reviewFilePathKey(next.path, next.previousPath)}\0${next.fingerprint === undefined ? "0" : `1\0${next.fingerprint}`}`,
+        );
+      }
       return files.map((file, index) => {
         const confirmed =
           shownByPatch[index] === true &&
-          after.some(
-            (next) =>
-              next.path === file.path &&
-              next.previousPath === file.previousPath &&
-              next.fingerprint === file.fingerprint,
+          afterKeys.has(
+            `${reviewFilePathKey(file.path, file.previousPath)}\0${file.fingerprint === undefined ? "0" : `1\0${file.fingerprint}`}`,
           );
         return confirmed ? file : unconfirmed(file);
       });
@@ -9867,16 +9895,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const shared: ReviewDiffPreviewSource | undefined = preview.sources.find(
         (source) => source.kind === sourceKind,
       );
-      const sections = splitReviewPatch(shared?.diff ?? "");
+      const sectionsByKey = indexReviewPatchSections(splitReviewPatch(shared?.diff ?? ""));
+      const statByKey = new Map<string, ReviewDiffFileStat>();
+      if (shared?.files) {
+        for (const file of shared.files) {
+          const key = reviewFilePathKey(file.path, file.previousPath);
+          if (!statByKey.has(key)) statByKey.set(key, file);
+        }
+      }
       return yield* Effect.forEach(
         part.files,
         Effect.fnUntraced(function* ({ path, previousPath, changeType }) {
-          const stat = shared?.files?.find(
-            (file) => file.path === path && file.previousPath === previousPath,
-          );
+          const key = reviewFilePathKey(path, previousPath);
+          const stat = statByKey.get(key);
           // Without its index entry a changed file looks deleted here, and is untracked.
           if (!stat || (changeType === "change" && stat.changeType === "deleted")) return [];
-          const diff = sections.find((section) => reviewSectionNamesFile(section, stat));
+          const diff = sectionsByKey.get(key);
           if (!shared || diff === undefined) return [];
           const diffHash = yield* hashReviewDiff(input.cwd, diff, [stat]);
           return [{ ...shared, diff, diffHash, files: [stat] }];

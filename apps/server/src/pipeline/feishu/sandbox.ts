@@ -161,19 +161,33 @@ const make = Effect.gen(function* () {
       WHERE stage = 'formal' ORDER BY updated_at DESC LIMIT 150
     `.pipe(NodeSqliteClient.readOnly);
     const guides = yield* sql<{ source: string; text: string }>`
+      WITH project_prs AS (
+        SELECT DISTINCT
+          json_extract(pr.value, '$.host') AS host,
+          json_extract(pr.value, '$.repository') AS repository,
+          json_extract(pr.value, '$.number') AS number
+        FROM orchestration_v2_projection_threads t, json_each(t.payload_json, '$.pullRequests') pr
+        WHERE t.project_id = ${projectId}
+          AND t.deleted_at IS NULL
+          AND (CASE WHEN json_valid(t.payload_json) THEN json_type(t.payload_json, '$.pullRequests[0]') END) IS NOT NULL
+      ),
+      matched_guides AS (
+        SELECT g.host, g.repository, g.number, g.guide_json,
+               json_extract(g.guide_json, '$.generatedAt') AS generated_at
+        FROM project_prs p
+        JOIN pull_request_review_guides g
+          ON g.host = p.host
+         AND g.repository = p.repository
+         AND g.number = p.number
+        ORDER BY generated_at DESC, g.host ASC, g.repository ASC, g.number ASC
+        LIMIT 60
+      )
       SELECT g.repository || '#' || g.number AS source, (
         SELECT group_concat(json_extract(s.value, '$.title') || ': ' || json_extract(s.value, '$.summary'), char(10))
         FROM json_each(g.guide_json, '$.stops') s
       ) AS text
-      FROM pull_request_review_guides g
-      WHERE EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_threads t, json_each(t.payload_json, '$.pullRequests') pr
-        WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL
-          AND json_extract(pr.value, '$.host') = g.host
-          AND json_extract(pr.value, '$.repository') = g.repository
-          AND json_extract(pr.value, '$.number') = g.number
-      )
-      ORDER BY json_extract(g.guide_json, '$.generatedAt') DESC LIMIT 60
+      FROM matched_guides g
+      ORDER BY g.generated_at DESC, g.host ASC, g.repository ASC, g.number ASC
     `.pipe(NodeSqliteClient.readOnly);
     return [
       ...crystals.map(decodeCrystal).map((crystal) => ({
@@ -206,9 +220,10 @@ const make = Effect.gen(function* () {
       const resolved = yield* fs.realPath(dir).pipe(Effect.option);
       if (Option.isNone(resolved) || resolved.value !== dir) continue;
       const entries = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed((): string[] => []));
-      for (const name of entries.sort(
-        (a, b) => score(b, words) - score(a, words) || a.localeCompare(b),
-      )) {
+      const rankedEntries = entries
+        .map((name) => ({ name, rank: score(name, words) }))
+        .sort((a, b) => b.rank - a.rank || a.name.localeCompare(b.name));
+      for (const { name } of rankedEntries) {
         if (inspected >= 160) break;
         if (!permittedName(name)) continue;
         const file = path.join(dir, name);

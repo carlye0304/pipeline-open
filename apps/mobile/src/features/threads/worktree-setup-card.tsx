@@ -18,7 +18,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Sheet } from "../../components/ui/Sheet";
 import { ShimmeringWorkContent } from "./thread-work-log";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
-import { worktreeSetupCardMode } from "./worktree-setup-state";
+import { worktreeSetupCardMode } from "@t3tools/client-runtime/mobile-worktree-setup-state";
 
 export interface WorktreeSetupCardProps {
   environmentId: EnvironmentId;

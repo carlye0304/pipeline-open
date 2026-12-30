@@ -2241,17 +2241,46 @@ function titleMatchRank(title: string, query: string, queryTokens: ReadonlyArray
   return queryTokens.every((token) => title.includes(token)) ? 2 : 0;
 }
 
-export function searchSettings(
-  query: string,
-  items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS,
-  translate: (message: string | Msg) => string = mSource,
-): ReadonlyArray<SettingsSearchItem> {
-  const normalizedQuery = normalizeSearchText(query);
-  if (normalizedQuery.length === 0) return [];
-  const queryTokens = normalizedQuery.split(" ");
+interface PreparedSettingsSearchEntry {
+  readonly item: SettingsSearchItem;
+  readonly index: number;
+  readonly title: string;
+  readonly displayedTitle: string;
+  readonly fields: ReadonlyArray<string>;
+}
 
-  return settingsForThisPlatform(items)
-    .flatMap((item, index) => {
+const preparedSettingsSearchCache = new WeakMap<
+  ReadonlyArray<SettingsSearchItem>,
+  WeakMap<
+    (message: string | Msg) => string,
+    Map<string, ReadonlyArray<PreparedSettingsSearchEntry>>
+  >
+>();
+
+function settingsPlatformKey(): string {
+  const platform = typeof navigator === "undefined" ? "" : navigator.platform;
+  return `${isElectron ? 1 : 0}:${HOSTED_APP_CHANNEL ?? ""}:${isMacPlatform(platform) ? 1 : 0}:${isWindowsPlatform(platform) ? 1 : 0}`;
+}
+
+function getPreparedSettingsSearchEntries(
+  items: ReadonlyArray<SettingsSearchItem>,
+  translate: (message: string | Msg) => string,
+): ReadonlyArray<PreparedSettingsSearchEntry> {
+  const platformKey = settingsPlatformKey();
+  let byTranslate = preparedSettingsSearchCache.get(items);
+  if (byTranslate === undefined) {
+    byTranslate = new WeakMap();
+    preparedSettingsSearchCache.set(items, byTranslate);
+  }
+  let byPlatform = byTranslate.get(translate);
+  if (byPlatform === undefined) {
+    byPlatform = new Map();
+    byTranslate.set(translate, byPlatform);
+  }
+  const cached = byPlatform.get(platformKey);
+  if (cached !== undefined) return cached;
+  const prepared = settingsForThisPlatform(items).map(
+    (item, index): PreparedSettingsSearchEntry => {
       const title = normalizeSearchText(mSource(item.title));
       // The title as displayed, so search also works in the active language.
       const displayedTitle = normalizeSearchText(translate(item.title));
@@ -2266,6 +2295,24 @@ export function searchSettings(
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mSource(term))),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];
+      return { item, index, title, displayedTitle, fields };
+    },
+  );
+  byPlatform.set(platformKey, prepared);
+  return prepared;
+}
+
+export function searchSettings(
+  query: string,
+  items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS,
+  translate: (message: string | Msg) => string = mSource,
+): ReadonlyArray<SettingsSearchItem> {
+  const normalizedQuery = normalizeSearchText(query);
+  if (normalizedQuery.length === 0) return [];
+  const queryTokens = normalizedQuery.split(" ");
+
+  return getPreparedSettingsSearchEntries(items, translate)
+    .flatMap(({ item, index, title, displayedTitle, fields }) => {
       if (!queryTokens.every((token) => fields.some((field) => field.includes(token)))) return [];
 
       const rank = Math.max(

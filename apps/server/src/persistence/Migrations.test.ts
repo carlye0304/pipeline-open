@@ -54,6 +54,7 @@ describe("runMigrations", () => {
           [193, "PipelineFeishu"],
           [194, "PipelineNullableSnippetThread"],
           [195, "SubagentThreadIndex"],
+          [196, "PerfHotPathIndexes"],
         ]);
         const columns = yield* sql<{ name: string }>`
           SELECT name FROM pragma_index_info('orchestration_v2_projection_subagents_id_thread_idx') ORDER BY seqno
@@ -109,6 +110,7 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(yield* runMigrations(), [
         [194, "PipelineNullableSnippetThread"],
         [195, "SubagentThreadIndex"],
+        [196, "PerfHotPathIndexes"],
       ]);
       assert.deepStrictEqual(yield* sql`SELECT * FROM pipeline_snippets`, snippets);
       assert.deepStrictEqual(yield* sql`SELECT * FROM pipeline_reference_links`, links);

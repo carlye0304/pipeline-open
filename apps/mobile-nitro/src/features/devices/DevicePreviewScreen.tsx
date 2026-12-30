@@ -28,12 +28,12 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, impactHaptic } from "../../ui/uikit.ts";
 import { browserInk, RoundButton } from "../browser/BrowserChrome.tsx";
 import { DeviceStreamWebView, type DeviceStreamRef } from "./DeviceStreamWebView.tsx";
-import { createShakeDetector } from "./shakeDetector.ts";
+import { createShakeDetector } from "@t3tools/shared/shakeDetector";
 import {
   selectedThreadDevicePreview,
   threadDevicePreviews,
   type ThreadDevicePreview,
-} from "./threadDevicePreviews.ts";
+} from "@t3tools/client-runtime/device/thread-device-previews";
 
 let nextViewerId = 0;
 

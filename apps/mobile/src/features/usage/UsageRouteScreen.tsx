@@ -64,7 +64,7 @@ import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
-import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
+import { toggleUsageEnvironment } from "@t3tools/shared/usageEnvironmentSelection";
 import type { UsageChartMetric } from "./usageChartData";
 import {
   PROVIDER_LABEL,

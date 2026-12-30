@@ -37,33 +37,43 @@ export function savedPullRequestStack(
   links: readonly ThreadPullRequestLink[],
   reference: PullRequestRef,
 ): PullRequestStack | null {
-  const matches = links.filter(
-    (link) =>
-      link.source !== "stack-dismissed" &&
-      link.host.toLowerCase() === reference.host?.toLowerCase() &&
-      link.repository.toLowerCase() === reference.repository.toLowerCase(),
-  );
-  const candidates = matches.filter(
-    (link) =>
+  const targetHost = reference.host?.toLowerCase();
+  const targetRepo = reference.repository.toLowerCase();
+  const latestByNumber = new Map<
+    number,
+    { readonly link: ThreadPullRequestLink; readonly ts: number }
+  >();
+  let newestLink: ThreadPullRequestLink | undefined;
+  let newestTs = -Infinity;
+  for (const link of links) {
+    if (
+      link.source === "stack-dismissed" ||
+      link.host.toLowerCase() !== targetHost ||
+      link.repository.toLowerCase() !== targetRepo
+    ) {
+      continue;
+    }
+    const ts = Date.parse(link.snapshot?.syncedAt ?? link.linkedAt);
+    const existing = latestByNumber.get(link.number);
+    if (existing === undefined || ts > existing.ts) {
+      latestByNumber.set(link.number, { link, ts });
+    }
+    if (
       link.number === reference.number ||
-      link.stack?.layers.some((layer) => layer.number === reference.number),
-  );
-  const newest = [...candidates].sort(
-    (a, b) =>
-      Date.parse(b.snapshot?.syncedAt ?? b.linkedAt) -
-      Date.parse(a.snapshot?.syncedAt ?? a.linkedAt),
-  )[0]?.stack;
+      link.stack?.layers.some((layer) => layer.number === reference.number)
+    ) {
+      if (newestLink === undefined || ts > newestTs) {
+        newestLink = link;
+        newestTs = ts;
+      }
+    }
+  }
+  const newest = newestLink?.stack;
   if (!newest?.layers.some((layer) => layer.number === reference.number)) return null;
   return {
     ...newest,
     layers: newest.layers.map((layer) => {
-      const snapshot = [...matches]
-        .filter((link) => link.number === layer.number)
-        .sort(
-          (a, b) =>
-            Date.parse(b.snapshot?.syncedAt ?? b.linkedAt) -
-            Date.parse(a.snapshot?.syncedAt ?? a.linkedAt),
-        )[0]?.snapshot;
+      const snapshot = latestByNumber.get(layer.number)?.link.snapshot;
       return {
         number: layer.number,
         headBranch: layer.headBranch,

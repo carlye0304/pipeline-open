@@ -798,22 +798,60 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     ...committedMessageIds,
     ...foldedAnswerRunIdByMessageId.keys(),
   ]);
+  const anchoredToInsert: Array<TimelineEntry> = [];
   for (const message of input.anchoredMessages ?? []) {
     if (retainedMessageIds.has(message.id)) continue;
     retainedMessageIds.add(message.id);
-    const entry: TimelineEntry = {
+    anchoredToInsert.push({
       id: message.id,
       kind: "message",
       createdAt: message.createdAt,
       message,
-    };
-    const insertionIndex = entries.findIndex(
-      (candidate) => candidate.createdAt > message.createdAt,
-    );
-    if (insertionIndex === -1) {
-      entries.push(entry);
+    });
+  }
+  if (anchoredToInsert.length > 0) {
+    if (entries.length === 0) {
+      anchoredToInsert.sort((a, b) =>
+        a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0,
+      );
+      entries.push(...anchoredToInsert);
     } else {
-      entries.splice(insertionIndex, 0, entry);
+      const prefixMax = new Array<string>(entries.length);
+      let maxSoFar = entries[0]!.createdAt;
+      prefixMax[0] = maxSoFar;
+      for (let i = 1; i < entries.length; i += 1) {
+        const current = entries[i]!.createdAt;
+        if (current > maxSoFar) maxSoFar = current;
+        prefixMax[i] = maxSoFar;
+      }
+      const buckets = new Map<number, Array<TimelineEntry>>();
+      for (const entry of anchoredToInsert) {
+        let lo = 0;
+        let hi = prefixMax.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (prefixMax[mid]! > entry.createdAt) hi = mid;
+          else lo = mid + 1;
+        }
+        const bucket = buckets.get(lo);
+        if (bucket === undefined) buckets.set(lo, [entry]);
+        else bucket.push(entry);
+      }
+      const merged: Array<TimelineEntry> = [];
+      for (let i = 0; i <= entries.length; i += 1) {
+        const bucket = buckets.get(i);
+        if (bucket !== undefined) {
+          if (bucket.length > 1) {
+            bucket.sort((a, b) =>
+              a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0,
+            );
+          }
+          for (const item of bucket) merged.push(item);
+        }
+        if (i < entries.length) merged.push(entries[i]!);
+      }
+      entries.length = 0;
+      for (const item of merged) entries.push(item);
     }
   }
 

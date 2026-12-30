@@ -19,7 +19,7 @@ import {
   readAloudFeedScrolled,
   registerReadAloudFeed,
 } from "../read-aloud/readAloudFollow";
-import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
+import { resolveWorktreeSetupAnchorIndex } from "@t3tools/client-runtime/mobile-worktree-setup-state";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
@@ -284,7 +284,7 @@ import {
 } from "../../lib/layout";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
+import { resolveHighlightLanguage } from "@t3tools/client-runtime/highlight-language";
 import { highlightCode, withTokenStarts } from "../../lib/highlights";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import {
@@ -443,7 +443,7 @@ import {
 import { INLINE_SVG_DATA_URL } from "../../lib/svgDataUrl";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { openSettings } from "../settings/settings-navigation";
-import { loopbackUrlForDevice } from "../browser/browserTabs";
+import { loopbackUrlForDevice } from "@t3tools/client-runtime/mobile-browser-tabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,

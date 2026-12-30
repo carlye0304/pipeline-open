@@ -1,23 +1,8 @@
 # Client Runtime
 
-Shared client behavior for web and mobile. Public APIs are organized by package
-subpath. The package intentionally has no root export.
-
-## Public subpaths
-
-| Subpath               | Responsibility                                                    |
-| --------------------- | ----------------------------------------------------------------- |
-| `authorization`       | Bearer and DPoP authorization plus token persistence contracts    |
-| `connection`          | Targets, catalog, supervision, retries, registry, and onboarding  |
-| `environment`         | Environment identity, descriptors, endpoints, and scoped keys     |
-| `errors`              | Shared client error inspection                                    |
-| `operations`          | Multi-step application workflows                                  |
-| `operations/projects` | Multi-step project creation workflows                             |
-| `platform`            | Platform capability and persistence service contracts             |
-| `relay`               | Managed relay API and environment discovery                       |
-| `rpc`                 | HTTP/RPC clients, protocol, sessions, and subscriptions           |
-| `state/<domain>`      | Focused shared state, retention, reducers, and Atom constructors  |
-| `voice-input`         | Recording lifecycle, transcription contracts, and draft insertion |
+Shared non-rendering client behavior for web, desktop, and mobile. Public APIs are organized by
+package subpath (`exports` in [`package.json`](./package.json)); the package intentionally has no
+root export and no React dependencies.
 
 ## Dependency direction
 

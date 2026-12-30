@@ -1,4 +1,4 @@
-import type { NativeReviewDiffSource } from "./nativeReviewDiffTypes";
+import type { NativeReviewDiffSource } from "@t3tools/client-runtime/native-review-diff-types";
 import { diffHighlightTraceId, traceDiffHighlight } from "./nativeReviewDiffTrace";
 
 const MAX_SOURCE_FILES = 4;

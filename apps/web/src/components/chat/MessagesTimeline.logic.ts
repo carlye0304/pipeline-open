@@ -2874,13 +2874,14 @@ export function deriveMessagesTimelineRows(
         previous.projectedItem.item.providerTurnId ===
           timelineEntry.projectedItem.item.providerTurnId
       ) {
+        const subagents = previous.subagents
+          ? (previous.subagents as Array<typeof timelineEntry.projectedItem>)
+          : [previous.projectedItem];
+        subagents.push(timelineEntry.projectedItem);
         nextRows[nextRows.length - 1] = {
           ...previous,
           agentDisclosure: agentDisclosures.get(timelineEntry.id),
-          subagents: [
-            ...(previous.subagents ?? [previous.projectedItem]),
-            timelineEntry.projectedItem,
-          ],
+          subagents,
         };
         continue;
       }

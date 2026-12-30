@@ -57,7 +57,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    asset URLs last until they expire, and a relay Worker isolate that already
    accepted a host's environment credential keeps accepting it for up to 30
    seconds after the credential or link is revoked.
-6. **Credential exposure.** Tokens or secrets reaching logs, traces, telemetry,
+6. **Credential exposure.** Tokens or secrets reaching logs, local traces,
    the relay, socket URLs (outside short-lived tickets), the access read model,
    or error messages. A token sent to an address that has not answered as the
    expected environment, or a token paired over HTTPS sent over plain HTTP.

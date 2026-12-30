@@ -9,7 +9,7 @@ import {
   handlePullRequestDiffDebugEvent,
   pullRequestDiffInitialPosition,
 } from "./pullRequestDiffDebug";
-import { createReviewDiffHighlightScheduler } from "../review/reviewDiffHighlightScheduler";
+import { createReviewDiffHighlightScheduler } from "@t3tools/client-runtime/mobile-review-diff-highlight-scheduler";
 import type { NativeReviewDiffViewProps } from "../diffs/nativeReviewDiffSurface";
 
 it.each([true])(

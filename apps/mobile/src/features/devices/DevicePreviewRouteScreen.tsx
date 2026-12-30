@@ -44,8 +44,8 @@ import {
   selectedThreadDevicePreview,
   threadDevicePreviews,
   type ThreadDevicePreview,
-} from "./threadDevicePreviews";
-import { createShakeDetector } from "./shakeDetector";
+} from "@t3tools/client-runtime/device/thread-device-previews";
+import { createShakeDetector } from "@t3tools/shared/shakeDetector";
 
 const OVERLAY_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const OVERLAY_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);

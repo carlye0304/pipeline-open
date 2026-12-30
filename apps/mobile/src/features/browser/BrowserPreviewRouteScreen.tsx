@@ -21,7 +21,11 @@ import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { BrowserTabMenu } from "./BrowserTabMenu";
-import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs";
+import {
+  browserTabTitle,
+  browserTabUrl,
+  latestBrowserTab,
+} from "@t3tools/client-runtime/mobile-browser-tabs";
 import {
   PreviewStreamWebView,
   type PreviewPictureInPictureState,

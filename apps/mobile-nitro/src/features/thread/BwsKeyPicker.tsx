@@ -96,7 +96,7 @@ export function BwsKeyPicker(props: {
           <View key={item.reference} layout={{ gap: 2 }}>
             <Button
               label={item.key}
-              icon={item.reference === props.reference ? "check" : "lock"}
+              icon="lock"
               compact
               disabled={disabled}
               onPress={() => {
@@ -122,9 +122,7 @@ export function BwsKeyPicker(props: {
                 : m(msg("No matching Bitwarden keys."))))}
         </Text>
       )}
-      {key !== undefined &&
-      props.reference !== `bws://${key}` &&
-      showBwsVerification(guidance, loading, data?.keys.length) ? (
+      {key !== undefined && showBwsVerification(guidance, loading, data?.keys.length) ? (
         <View layout={{ gap: 6 }}>
           <Text fontSize={13} color={theme.muted}>
             {guidance ||
