@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as CliError from "effect/cli/CliError";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
@@ -52,7 +53,15 @@ describe("runMigrations", () => {
           [192, "PipelineReadingPaths"],
           [193, "PipelineFeishu"],
           [194, "PipelineNullableSnippetThread"],
+          [195, "SubagentThreadIndex"],
         ]);
+        const columns = yield* sql<{ name: string }>`
+          SELECT name FROM pragma_index_info('orchestration_v2_projection_subagents_id_thread_idx') ORDER BY seqno
+        `;
+        assert.deepStrictEqual(
+          columns.map(({ name }) => name),
+          ["subagent_id", "thread_id"],
+        );
         const rows = yield* sql<{ name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'pipeline_%'
         ORDER BY name
@@ -97,7 +106,10 @@ describe("runMigrations", () => {
       const snippets = yield* sql`SELECT * FROM pipeline_snippets`;
       const links = yield* sql`SELECT * FROM pipeline_reference_links`;
 
-      assert.deepStrictEqual(yield* runMigrations(), [[194, "PipelineNullableSnippetThread"]]);
+      assert.deepStrictEqual(yield* runMigrations(), [
+        [194, "PipelineNullableSnippetThread"],
+        [195, "SubagentThreadIndex"],
+      ]);
       assert.deepStrictEqual(yield* sql`SELECT * FROM pipeline_snippets`, snippets);
       assert.deepStrictEqual(yield* sql`SELECT * FROM pipeline_reference_links`, links);
       const index = yield* sql<{ name: string }>`
@@ -219,6 +231,7 @@ describe("runMigrations", () => {
       const failure = yield* Effect.flip(runMigrations());
       assert.equal(failure._tag, "MigrationError");
       assert.include(failure.message, `${newerMigrationId}_NewerV2Migration`);
+      assert.equal(CliError.getUserMessage(failure), failure.message);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
