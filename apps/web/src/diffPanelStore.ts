@@ -1,6 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  EMPTY_PINNED_READING_CHAINS,
+  pinReadingChain,
+  selectPinnedReadingChain,
+  unpinReadingChain,
+  type PinnedReadingChainState,
+} from "@t3tools/client-runtime/state/pipelineReadingPath";
 import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ReadingChain } from "@t3tools/contracts/pipelineReadingPath";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -18,16 +26,32 @@ export type DiffPanelSelection =
   | { kind: "branch"; baseRef: string | null }
   | { kind: "commit"; sha: string; baseRef: string | null };
 
+export interface ReadingChainRevealRequest {
+  readonly seq: number;
+  readonly chainId: string;
+}
+
 const branch: DiffPanelSelection = { kind: "branch", baseRef: null };
+let nextReadingChainRevealSeq = 0;
 
 interface DiffPanelStoreState {
   byThreadKey: Record<string, DiffPanelSelection>;
   branchBaseRefByThreadKey: Record<string, string | null>;
   gitRepositoryPathByThreadKey: Record<string, string>;
+  pinnedReadingChainsByThreadKey: Record<string, PinnedReadingChainState>;
+  readingChainRevealByThreadKey: Record<string, ReadingChainRevealRequest>;
   selectGitScope: (ref: ScopedThreadRef, scope: "branch") => void;
   /** Records the checkout the commit came from; null is the thread's folder. */
   selectCommit: (ref: ScopedThreadRef, sha: string, repositoryPath: string | null) => void;
   selectGitRepository: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
+  pinReadingChain: (
+    ref: ScopedThreadRef,
+    chain: ReadingChain,
+  ) => { readonly id: string; readonly seq: number; readonly added: boolean };
+  selectPinnedReadingChain: (ref: ScopedThreadRef, chainId: string) => void;
+  unpinReadingChain: (ref: ScopedThreadRef, chainId: string) => void;
+  clearPinnedReadingChains: (ref: ScopedThreadRef) => void;
+  dismissReadingChainReveal: (ref: ScopedThreadRef) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
 
@@ -50,12 +74,23 @@ function withGitRepositoryPath(
   return repositoryPath === null ? rest : { ...rest, [threadKey]: repositoryPath };
 }
 
+function withPinnedReadingChains(
+  byThreadKey: Record<string, PinnedReadingChainState>,
+  threadKey: string,
+  next: PinnedReadingChainState,
+): Record<string, PinnedReadingChainState> {
+  const { [threadKey]: _previous, ...rest } = byThreadKey;
+  return next.items.length === 0 ? rest : { ...rest, [threadKey]: next };
+}
+
 export const useDiffPanelStore = create<DiffPanelStoreState>()(
   persist(
     (set) => ({
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
+      pinnedReadingChainsByThreadKey: {},
+      readingChainRevealByThreadKey: {},
       selectGitScope: (ref, kind) =>
         set((state) => {
           const key = scopedThreadKey(ref);
@@ -91,13 +126,100 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             repositoryPath,
           ),
         })),
+      pinReadingChain: (ref, chain) => {
+        const threadKey = scopedThreadKey(ref);
+        let outcome = { id: "", seq: 0, added: false };
+        set((state) => {
+          const current =
+            state.pinnedReadingChainsByThreadKey?.[threadKey] ?? EMPTY_PINNED_READING_CHAINS;
+          const pinned = pinReadingChain(current, chain);
+          const seq = ++nextReadingChainRevealSeq;
+          outcome = { id: pinned.id, seq, added: pinned.added };
+          return {
+            pinnedReadingChainsByThreadKey: withPinnedReadingChains(
+              state.pinnedReadingChainsByThreadKey ?? {},
+              threadKey,
+              pinned.state,
+            ),
+            readingChainRevealByThreadKey: {
+              ...state.readingChainRevealByThreadKey,
+              [threadKey]: { seq, chainId: pinned.id },
+            },
+          };
+        });
+        return outcome;
+      },
+      selectPinnedReadingChain: (ref, chainId) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const current =
+            state.pinnedReadingChainsByThreadKey?.[threadKey] ?? EMPTY_PINNED_READING_CHAINS;
+          const next = selectPinnedReadingChain(current, chainId);
+          if (next === current) return state;
+          return {
+            pinnedReadingChainsByThreadKey: withPinnedReadingChains(
+              state.pinnedReadingChainsByThreadKey ?? {},
+              threadKey,
+              next,
+            ),
+          };
+        }),
+      unpinReadingChain: (ref, chainId) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const current =
+            state.pinnedReadingChainsByThreadKey?.[threadKey] ?? EMPTY_PINNED_READING_CHAINS;
+          const next = unpinReadingChain(current, chainId);
+          if (next === current) return state;
+          const revealMap = state.readingChainRevealByThreadKey ?? {};
+          const nextReveal =
+            next.items.length === 0 && threadKey in revealMap
+              ? (() => {
+                  const { [threadKey]: _removed, ...rest } = revealMap;
+                  return rest;
+                })()
+              : revealMap;
+          return {
+            pinnedReadingChainsByThreadKey: withPinnedReadingChains(
+              state.pinnedReadingChainsByThreadKey ?? {},
+              threadKey,
+              next,
+            ),
+            readingChainRevealByThreadKey: nextReveal,
+          };
+        }),
+      clearPinnedReadingChains: (ref) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const pinnedMap = state.pinnedReadingChainsByThreadKey ?? {};
+          const revealMap = state.readingChainRevealByThreadKey ?? {};
+          if (!(threadKey in pinnedMap) && !(threadKey in revealMap)) return state;
+          const { [threadKey]: _removed, ...restPinned } = pinnedMap;
+          const { [threadKey]: _removedReveal, ...restReveal } = revealMap;
+          return {
+            pinnedReadingChainsByThreadKey: restPinned,
+            readingChainRevealByThreadKey: restReveal,
+          };
+        }),
+      dismissReadingChainReveal: (ref) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const revealMap = state.readingChainRevealByThreadKey ?? {};
+          if (!(threadKey in revealMap)) return state;
+          const { [threadKey]: _removed, ...rest } = revealMap;
+          return { readingChainRevealByThreadKey: rest };
+        }),
       removeThread: (ref) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
+          const pinnedMap = state.pinnedReadingChainsByThreadKey ?? {};
+          const revealMap = state.readingChainRevealByThreadKey ?? {};
           if (
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.branchBaseRefByThreadKey) &&
-            !(threadKey in state.gitRepositoryPathByThreadKey)
+            !(threadKey in state.gitRepositoryPathByThreadKey) &&
+            !(threadKey in pinnedMap) &&
+            !(threadKey in revealMap)
           ) {
             return state;
           }
@@ -106,7 +228,15 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             state.branchBaseRefByThreadKey;
           const { [threadKey]: _removedRepository, ...gitRepositoryPathByThreadKey } =
             state.gitRepositoryPathByThreadKey;
-          return { byThreadKey, branchBaseRefByThreadKey, gitRepositoryPathByThreadKey };
+          const { [threadKey]: _removedChains, ...pinnedReadingChainsByThreadKey } = pinnedMap;
+          const { [threadKey]: _removedReveal, ...readingChainRevealByThreadKey } = revealMap;
+          return {
+            byThreadKey,
+            branchBaseRefByThreadKey,
+            gitRepositoryPathByThreadKey,
+            pinnedReadingChainsByThreadKey,
+            readingChainRevealByThreadKey,
+          };
         }),
     }),
     {
@@ -119,6 +249,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         byThreadKey: state.byThreadKey,
         branchBaseRefByThreadKey: state.branchBaseRefByThreadKey,
         gitRepositoryPathByThreadKey: state.gitRepositoryPathByThreadKey,
+        pinnedReadingChainsByThreadKey: state.pinnedReadingChainsByThreadKey,
       }),
     },
   ),
@@ -144,4 +275,22 @@ export function selectThreadGitRepositoryPath(
   ref: ScopedThreadRef | null | undefined,
 ): string | null {
   return ref ? (state.gitRepositoryPathByThreadKey[scopedThreadKey(ref)] ?? null) : null;
+}
+
+export function selectThreadPinnedReadingChains(
+  state: Pick<DiffPanelStoreState, "pinnedReadingChainsByThreadKey">,
+  ref: ScopedThreadRef | null | undefined,
+): PinnedReadingChainState {
+  if (!ref) return EMPTY_PINNED_READING_CHAINS;
+  return (
+    state.pinnedReadingChainsByThreadKey?.[scopedThreadKey(ref)] ?? EMPTY_PINNED_READING_CHAINS
+  );
+}
+
+export function selectThreadReadingChainReveal(
+  state: Pick<DiffPanelStoreState, "readingChainRevealByThreadKey">,
+  ref: ScopedThreadRef | null | undefined,
+): ReadingChainRevealRequest | null {
+  if (!ref) return null;
+  return state.readingChainRevealByThreadKey?.[scopedThreadKey(ref)] ?? null;
 }

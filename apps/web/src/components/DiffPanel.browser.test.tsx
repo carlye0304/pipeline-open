@@ -2,6 +2,7 @@ import type { DiffDestination } from "@t3tools/client-runtime/state/pipelineRead
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   Inspection,
+  ReadingChain,
   WorkbenchDocument,
   WorkspaceSnapshot,
 } from "@t3tools/contracts/pipelineReadingPath";
@@ -12,10 +13,12 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { useDiffPanelStore } from "~/diffPanelStore";
 import { act, render } from "../../test/render";
 import DiffPanel from "./DiffPanel";
 import { COMPOSER_MENTION_DRAG_TYPE } from "./chat/composerMentionDrag";
 import { client } from "./workbench/common";
+import { ReadingChainCard } from "./workbench/ReadingChainCard";
 
 const environmentId = EnvironmentId.make("local");
 const projectId = ProjectId.make("project");
@@ -498,4 +501,147 @@ it("renders Markdown files in preview by default and toggles to source", async (
   await vi.waitFor(() =>
     expect(screen.container.querySelector("[data-workbench-markdown]")).not.toBeNull(),
   );
+});
+
+it("pins reading chains to the review sidebar with multi-chain switching and unpin fallback", async () => {
+  using queries = setup();
+  queries.defer(() => {
+    useDiffPanelStore.getState().removeThread(threadRef);
+  });
+
+  const chainA: ReadingChain = {
+    kind: "feature",
+    slices: [
+      {
+        label: "Chain A",
+        title: "Pricing flow",
+        steps: [
+          {
+            symbol: "price()",
+            kind: "function",
+            path,
+            line: 1,
+            children: [{ symbol: "total", kind: "call", path: caller, line: 3 }],
+          },
+        ],
+      },
+    ],
+  };
+  const chainB: ReadingChain = {
+    kind: "pr",
+    slices: [
+      {
+        label: "Chain B",
+        title: "Docs guide",
+        steps: [{ symbol: "Usage", kind: "section", path: "README.md", line: 1 }],
+      },
+    ],
+  };
+
+  await using screen = await render(
+    <div className="flex h-screen w-screen">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <DiffPanel
+          threadRef={threadRef}
+          environmentId={environmentId}
+          projectId={projectId}
+          workspaceMutationId={null}
+          visible
+          maximized
+          onRestore={vi.fn()}
+          destination={{ path, mode: "review" }}
+          reveal={1}
+          onInsert={undefined}
+        />
+      </div>
+      <div className="w-80 shrink-0 overflow-auto p-2" data-test-cards>
+        <ReadingChainCard chain={chainA} threadRef={threadRef} />
+        <ReadingChainCard chain={chainB} threadRef={threadRef} />
+      </div>
+    </div>,
+  );
+  await editorAt(path, 2);
+
+  // No pinned chains yet -> only Changes and Files tabs exist.
+  expect(screen.container.querySelector('[data-workbench-tab="chains"]')).toBeNull();
+  await expect
+    .element(screen.getByRole("tab", { name: "Changes" }))
+    .toHaveAttribute("aria-selected", "true");
+
+  // Pin Chain A from the right chat card -> docks into the 3rd sidebar tab.
+  const cards = screen.container.querySelector("[data-test-cards]")!;
+  const pinButtons = () => [
+    ...cards.querySelectorAll<HTMLButtonElement>("[data-reading-chain-pin-button]"),
+  ];
+  pinButtons()[0]!.click();
+
+  const chainsTab = screen.getByRole("tab", { name: "Reading chains" });
+  await expect.element(chainsTab).toHaveAttribute("aria-selected", "true");
+  expect(screen.container.querySelector("[data-reading-chain-tab-badge]")).toBeNull();
+  expect(screen.container.querySelector("[data-reading-chain-switcher]")).toBeNull();
+  expect(screen.container.querySelector("[data-workbench-reading-chains]")?.textContent).toContain(
+    "Pricing flow",
+  );
+
+  // Jump via docked step, verify Back stays on Reading chains, and test Collapse + Locate.
+  const sidebar = screen.container.querySelector("[data-workbench-reading-chains]")!;
+  sidebar.querySelector<HTMLButtonElement>(`[data-chain-step="${caller}"]`)!.click();
+  await editorAt(caller, 3);
+  await expect
+    .element(screen.getByRole("tab", { name: "Reading chains" }))
+    .toHaveAttribute("aria-selected", "true");
+  expect(sidebar.querySelector(`[data-chain-step="${caller}"]`)?.getAttribute("aria-current")).toBe(
+    "true",
+  );
+
+  await screen.getByRole("button", { name: "Collapse All" }).click();
+  expect(
+    sidebar
+      .querySelector('[data-chain-slice="0"] .workbench-collapsible')
+      ?.getAttribute("data-open"),
+  ).toBe("false");
+  await screen.getByRole("button", { name: "Locate Current Step" }).click();
+  expect(
+    sidebar
+      .querySelector('[data-chain-slice="0"] .workbench-collapsible')
+      ?.getAttribute("data-open"),
+  ).toBe("true");
+
+  await screen.getByRole("button", { name: "Back", exact: true }).click();
+  await editorAt(path, 2);
+  await expect
+    .element(screen.getByRole("tab", { name: "Reading chains" }))
+    .toHaveAttribute("aria-selected", "true");
+
+  // Pin Chain B -> badge shows 2, header upgrades to dropdown switcher (2/2).
+  pinButtons()[1]!.click();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-reading-chain-tab-badge]")?.textContent).toBe("2"),
+  );
+  const switcher = screen.getByRole("button", { name: "Switch pinned reading chain" });
+  await expect.element(switcher).toBeVisible();
+  expect(switcher.element().textContent).toContain("2/2");
+
+  // Switch back to Chain A from dropdown.
+  await switcher.click();
+  await page.getByRole("menuitem", { name: /Chain A · Pricing flow/ }).click();
+  await vi.waitFor(() => expect(switcher.element().textContent).toContain("1/2"));
+
+  // Clicking the pinned icon on Card B toggles it unpinned -> drops back to Chain A without switcher or badge.
+  expect(pinButtons()[1]!.getAttribute("aria-pressed")).toBe("true");
+  pinButtons()[1]!.click();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-reading-chain-switcher]")).toBeNull(),
+  );
+  expect(screen.container.querySelector("[data-reading-chain-tab-badge]")).toBeNull();
+  expect(pinButtons()[1]!.getAttribute("aria-pressed")).toBe("false");
+
+  // Unpin Chain A from the sidebar -> removes 3rd tab and returns to previous tab (Changes).
+  await screen.getByRole("button", { name: "Unpin reading chain" }).first().click();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('[data-workbench-tab="chains"]')).toBeNull(),
+  );
+  await expect
+    .element(screen.getByRole("tab", { name: "Changes" }))
+    .toHaveAttribute("aria-selected", "true");
 });

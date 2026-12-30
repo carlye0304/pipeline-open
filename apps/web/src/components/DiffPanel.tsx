@@ -1,9 +1,11 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isRichPreviewOnlyFilePath } from "@t3tools/client-runtime/file-preview";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import {
   resolveDiffDestination,
   type DiffDestination,
   type DiffMode,
+  type WorkbenchSidebarTab,
   type WorkbenchTabState,
 } from "@t3tools/client-runtime/state/pipelineReadingPath";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -28,7 +30,12 @@ import {
   Palette,
 } from "lucide-react";
 import { type CSSProperties, Suspense, useEffect, useState } from "react";
-import { selectThreadGitRepositoryPath, useDiffPanelStore } from "~/diffPanelStore";
+import {
+  selectThreadGitRepositoryPath,
+  selectThreadPinnedReadingChains,
+  selectThreadReadingChainReveal,
+  useDiffPanelStore,
+} from "~/diffPanelStore";
 import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "~/hooks/useResizableWidth";
 import { useEnvironmentQuery } from "~/state/query";
 import { useHideTestFiles } from "./diffs/useHideTestFiles";
@@ -40,6 +47,7 @@ import { EditorTabs, type WorkbenchTab } from "./workbench/EditorTabs";
 import { FileTree } from "./workbench/FileTree";
 import { QuickSearch } from "./workbench/Lookup";
 import { MarkdownPreview } from "./workbench/MarkdownPreview";
+import type { ReadingChainOpenTarget } from "./workbench/ReadingChainSidebar";
 import { WorkbenchDivider } from "./workbench/WorkbenchDivider";
 
 interface Props {
@@ -191,6 +199,7 @@ function Repository(props: Props & { projectId: ProjectId; checkout: string | un
       destination={destination}
       navKey={JSON.stringify([destination, props.reveal])}
       onSwitch={(service) => setDestination({ service })}
+      onNavigateDestination={(next) => setDestination(next)}
     />
   );
 }
@@ -279,9 +288,15 @@ function Workbench({
   onInsert,
   onOpenFile,
   onSwitch,
+  onNavigateDestination,
   destination,
   navKey,
-}: WorkspaceProps & Props & { navKey: string; onSwitch: (name: string) => void }) {
+}: WorkspaceProps &
+  Props & {
+    navKey: string;
+    onSwitch: (name: string) => void;
+    onNavigateDestination: (next: DiffDestination) => void;
+  }) {
   const gt = useGT();
   const [, setHideTests] = useHideTestFiles();
   const workspace = { data, environmentId, projectId };
@@ -290,31 +305,76 @@ function Workbench({
   function position(path: string, line?: number, column = 1, display?: DiffMode): WorkbenchTab {
     return makePosition(changed, path, line, column, display);
   }
+  const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
+  const pinnedChains = useDiffPanelStore((state) =>
+    selectThreadPinnedReadingChains(state, threadRef),
+  );
+  const chainReveal = useDiffPanelStore((state) =>
+    selectThreadReadingChainReveal(state, threadRef),
+  );
   const folder = destination?.folder;
   const initial = resolveDestinationPosition(data, changed, destination);
+  const defaultFileTab: "changes" | "files" =
+    folder !== undefined ||
+    initial.mode === "source" ||
+    initial.mode === "preview" ||
+    !data.changes.length
+      ? "files"
+      : "changes";
+  const initialSidebarTab: WorkbenchSidebarTab =
+    (destination?.sidebarTab === "chains" || (chainReveal !== null && folder === undefined)) &&
+    pinnedChains.items.length > 0
+      ? "chains"
+      : (destination?.sidebarTab ?? defaultFileTab);
   const [tabs, setTabs] = useState<WorkbenchTab[]>(initial.path ? [initial] : []);
   const [pinned, setPinned] = useState<ReadonlySet<string>>(() => new Set());
   const [selection, setActive] = useState<WorkbenchTab | null>(initial.path ? initial : null);
   const [jumpSeq, setJumpSeq] = useState(0);
   const [past, setPast] = useState<WorkbenchTab[]>([]);
   const [future, setFuture] = useState<WorkbenchTab[]>([]);
-  const [filesTab, setFilesTab] = useState(
-    folder !== undefined ||
-      initial.mode === "source" ||
-      initial.mode === "preview" ||
-      !data.changes.length,
-  );
+  const [lastFileTab, setLastFileTab] = useState<"changes" | "files">(defaultFileTab);
+  const [sidebarTab, setSidebarTabState] = useState<WorkbenchSidebarTab>(initialSidebarTab);
   const treeSize = useResizableWidth(treeOptions);
-  const [drawer, setDrawer] = useState(folder !== undefined && !maximized);
+  const [drawer, setDrawer] = useState(
+    (folder !== undefined || initialSidebarTab === "chains") && !maximized,
+  );
   const [folded, setFolded] = useState(false);
   const [search, setSearch] = useState<string | null>(null);
   const [treeReveal, setTreeReveal] = useState<
     { readonly path: string; readonly seq: number } | undefined
   >(undefined);
   const [lastNavKey, setLastNavKey] = useState(navKey);
+  const [lastChainRevealSeq, setLastChainRevealSeq] = useState(chainReveal?.seq ?? 0);
+
+  function selectSidebarTab(tab: WorkbenchSidebarTab) {
+    setSidebarTabState(tab);
+    if (tab !== "chains") {
+      setLastFileTab(tab);
+      if (threadRef) useDiffPanelStore.getState().dismissReadingChainReveal(threadRef);
+    }
+  }
+
+  if (sidebarTab === "chains" && pinnedChains.items.length === 0) {
+    setSidebarTabState(lastFileTab);
+  }
+
+  if (chainReveal && chainReveal.seq !== lastChainRevealSeq) {
+    setLastChainRevealSeq(chainReveal.seq);
+    if (pinnedChains.items.length > 0) {
+      setSidebarTabState("chains");
+      if (maximized) setFolded(false);
+      else setDrawer(true);
+    }
+  }
+
   if (navKey !== lastNavKey) {
     setLastNavKey(navKey);
     const next = resolveDestinationPosition(data, changed, destination);
+    if (destination?.sidebarTab === "chains" && pinnedChains.items.length > 0) {
+      setSidebarTabState("chains");
+      if (maximized) setFolded(false);
+      else setDrawer(true);
+    }
     if (next.path) {
       setActive(next);
       setJumpSeq((n) => n + 1);
@@ -323,10 +383,15 @@ function Workbench({
           ? current.map((tab) => (tab.path === next.path ? next : tab))
           : [...current, next],
       );
-      if (next.mode === "source" || next.mode === "preview" || !data.changes.length)
-        setFilesTab(true);
+      if (next.mode === "source" || next.mode === "preview" || !data.changes.length) {
+        setLastFileTab("files");
+        if (sidebarTab !== "chains" && destination?.sidebarTab !== "chains") {
+          setSidebarTabState("files");
+        }
+      }
     } else if (destination?.folder !== undefined) {
-      setFilesTab(true);
+      setLastFileTab("files");
+      setSidebarTabState("files");
       if (!maximized) setDrawer(true);
     }
   }
@@ -397,7 +462,12 @@ function Workbench({
     (forward ? setFuture : setPast)(list.slice(0, -1));
     if (active) (forward ? setPast : setFuture)((current) => [...current, active]);
     select(next, true);
-    setFilesTab(!changed.has(next.path) || next.mode === "source" || next.mode === "preview");
+    const targetFileTab =
+      !changed.has(next.path) || next.mode === "source" || next.mode === "preview"
+        ? "files"
+        : "changes";
+    setLastFileTab(targetFileTab);
+    if (sidebarTab !== "chains") setSidebarTabState(targetFileTab);
   }
   function applyTabState(next: WorkbenchTabState<WorkbenchTab>) {
     setTabs([...next.tabs]);
@@ -406,11 +476,32 @@ function Workbench({
   }
   function selectInFileTree(file: string) {
     if (isTestChangedFile(file)) setHideTests(false);
-    if (!changed.has(file)) setFilesTab(true);
-    else if (!data.files.includes(file)) setFilesTab(false);
+    if (!changed.has(file)) selectSidebarTab("files");
+    else if (!data.files.includes(file)) selectSidebarTab("changes");
+    else if (sidebarTab === "chains") selectSidebarTab(lastFileTab);
     if (maximized) setFolded(false);
     else setDrawer(true);
     setTreeReveal((current) => ({ path: file, seq: (current?.seq ?? 0) + 1 }));
+  }
+  function openReadingChainStep(target: ReadingChainOpenTarget) {
+    const mode: DiffMode =
+      target.kind === "feature" ? "source" : changed.has(target.path) ? "review" : "source";
+    const needsRepoSwitch =
+      (target.service !== undefined && target.service !== data.active) ||
+      (data.services.length > 1 &&
+        !data.files.includes(target.path) &&
+        data.services.some(({ name }) => target.path.startsWith(name + "/")));
+    if (needsRepoSwitch) {
+      onNavigateDestination({
+        ...(target.service ? { service: target.service } : {}),
+        path: target.path,
+        line: target.line,
+        mode,
+        sidebarTab: "chains",
+      });
+      return;
+    }
+    navigate(position(target.path, target.line, 1, mode));
   }
   function step(next: boolean) {
     if (!active || !hunks.length) return;
@@ -448,9 +539,23 @@ function Workbench({
     <FileTree
       data={data}
       resizable={maximized}
-      filesTab={filesTab}
-      setFilesTab={setFilesTab}
+      sidebarTab={sidebarTab}
+      setSidebarTab={selectSidebarTab}
+      threadKey={threadKey}
+      pinnedChains={pinnedChains}
+      chainReveal={chainReveal}
+      onSelectChain={(chainId) => {
+        if (threadRef) useDiffPanelStore.getState().selectPinnedReadingChain(threadRef, chainId);
+      }}
+      onUnpinChain={(chainId) => {
+        if (threadRef) useDiffPanelStore.getState().unpinReadingChain(threadRef, chainId);
+      }}
+      onClearChains={() => {
+        if (threadRef) useDiffPanelStore.getState().clearPinnedReadingChains(threadRef);
+      }}
+      onOpenChainStep={openReadingChainStep}
       path={path}
+      activeLine={active?.line}
       folder={folder}
       revealRequest={treeReveal}
       onInsert={onInsert}
@@ -606,7 +711,8 @@ function Workbench({
                 onInsert={onInsert}
                 onFind={setSearch}
                 onPick={(hit, from) => {
-                  setFilesTab(true);
+                  setLastFileTab("files");
+                  if (sidebarTab !== "chains") setSidebarTabState("files");
                   navigate(position(hit.path, hit.line, hit.column), {
                     ...active,
                     line: from.line,
@@ -633,7 +739,8 @@ function Workbench({
           onClose={() => setSearch(null)}
           onPick={(hit) => {
             setSearch(null);
-            setFilesTab(true);
+            setLastFileTab("files");
+            if (sidebarTab !== "chains") setSidebarTabState("files");
             navigate(position(hit.path, hit.line, hit.column));
           }}
         />

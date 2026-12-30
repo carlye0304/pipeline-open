@@ -68,6 +68,7 @@ export function createDiffClient<R, E>(
 }
 
 export type DiffMode = "source" | "review" | "unified" | "preview";
+export type WorkbenchSidebarTab = "changes" | "files" | "chains";
 export interface DiffDestination {
   readonly projectId?: typeof Api.WorkspaceRequest.Type.projectId;
   readonly service?: string;
@@ -78,6 +79,7 @@ export interface DiffDestination {
   readonly line?: number;
   readonly mode?: DiffMode;
   readonly maximize?: boolean;
+  readonly sidebarTab?: WorkbenchSidebarTab;
 }
 export function resolveDiffDestination(
   data: Api.WorkspaceSnapshot,
@@ -750,4 +752,193 @@ export function togglePinWorkbenchTab<T extends { readonly path: string }>(
   const pinnedTabs = tabs.filter((tab) => nextPinned.has(tab.path));
   const unpinnedTabs = tabs.filter((tab) => !nextPinned.has(tab.path));
   return { tabs: [...pinnedTabs, ...unpinnedTabs], pinned: nextPinned };
+}
+
+const MAX_PINNED_READING_CHAINS = 20;
+
+export interface PinnedReadingChain {
+  readonly id: string;
+  readonly title: string;
+  readonly chain: Api.ReadingChain;
+}
+
+export interface PinnedReadingChainState {
+  readonly items: readonly PinnedReadingChain[];
+  readonly activeId: string | null;
+}
+
+export const EMPTY_PINNED_READING_CHAINS: PinnedReadingChainState = {
+  items: [],
+  activeId: null,
+};
+
+function fnv1a32(text: string, seed: number): number {
+  let hash = seed >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash;
+}
+
+export function readingChainId(chain: Api.ReadingChain): string {
+  const serialized = JSON.stringify(chain);
+  const h1 = fnv1a32(serialized, 0x811c9dc5);
+  const h2 = fnv1a32(serialized, 0x9e3779b1);
+  return `rc:${serialized.length}:${h1.toString(36)}:${h2.toString(36)}`;
+}
+
+export function readingChainTitle(chain: Api.ReadingChain): string {
+  const first = chain.slices[0];
+  if (!first) return "";
+  const label = first.label?.trim();
+  const title = first.title.trim();
+  if (label && title) return `${label} · ${title}`;
+  return title || label || first.steps[0]?.symbol || "";
+}
+
+export function pinReadingChain(
+  state: PinnedReadingChainState,
+  chain: Api.ReadingChain,
+): { readonly state: PinnedReadingChainState; readonly id: string; readonly added: boolean } {
+  const id = readingChainId(chain);
+  if (state.items.some((item) => item.id === id)) {
+    return {
+      state: state.activeId === id ? state : { items: state.items, activeId: id },
+      id,
+      added: false,
+    };
+  }
+  const nextItem: PinnedReadingChain = {
+    id,
+    title: readingChainTitle(chain),
+    chain,
+  };
+  const nextItems = [...state.items, nextItem].slice(-MAX_PINNED_READING_CHAINS);
+  return {
+    state: { items: nextItems, activeId: id },
+    id,
+    added: true,
+  };
+}
+
+export function unpinReadingChain(
+  state: PinnedReadingChainState,
+  id: string,
+): PinnedReadingChainState {
+  const index = state.items.findIndex((item) => item.id === id);
+  if (index < 0) return state;
+  const remaining = state.items.filter((item) => item.id !== id);
+  if (remaining.length === 0) return EMPTY_PINNED_READING_CHAINS;
+  const activeId =
+    state.activeId === id
+      ? (remaining[index]?.id ?? remaining[index - 1]?.id ?? remaining[0]!.id)
+      : state.activeId;
+  return { items: remaining, activeId };
+}
+
+export function selectPinnedReadingChain(
+  state: PinnedReadingChainState,
+  id: string,
+): PinnedReadingChainState {
+  if (state.activeId === id || !state.items.some((item) => item.id === id)) return state;
+  return { items: state.items, activeId: id };
+}
+
+export function activePinnedReadingChain(
+  state: PinnedReadingChainState,
+): PinnedReadingChain | null {
+  if (state.items.length === 0) return null;
+  return state.items.find((item) => item.id === state.activeId) ?? state.items[0] ?? null;
+}
+
+export function readingChainSliceKey(sliceIndex: number): string {
+  return `slice:${sliceIndex}`;
+}
+
+export function readingChainStepKey(sliceIndex: number, pathIndices: readonly number[]): string {
+  return `step:${sliceIndex}:${pathIndices.join(".")}`;
+}
+
+export function collectReadingChainBranchKeys(chain: Api.ReadingChain): ReadonlySet<string> {
+  const keys = new Set<string>();
+  const visit = (
+    sliceIndex: number,
+    steps: readonly Api.ReadingChainStep[],
+    prefix: readonly number[],
+  ) => {
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i]!;
+      const indices = [...prefix, i];
+      if (step.children && step.children.length > 0) {
+        keys.add(readingChainStepKey(sliceIndex, indices));
+        visit(sliceIndex, step.children, indices);
+      }
+    }
+  };
+  for (let s = 0; s < chain.slices.length; s++) {
+    keys.add(readingChainSliceKey(s));
+    visit(s, chain.slices[s]!.steps, []);
+  }
+  return keys;
+}
+
+export interface ReadingChainStepMatch {
+  readonly sliceIndex: number;
+  readonly stepKey: string;
+  readonly ancestorKeys: readonly string[];
+}
+
+export function findReadingChainStepMatch(
+  chain: Api.ReadingChain,
+  activePath: string,
+  activeLine?: number,
+  activeService?: string,
+): ReadingChainStepMatch | null {
+  if (!activePath) return null;
+  let best: (ReadingChainStepMatch & { readonly score: number }) | null = null;
+  const matchesPath = (stepPath: string, inheritedService: string | undefined) => {
+    if (inheritedService && activeService && inheritedService !== activeService) {
+      return false;
+    }
+    if (stepPath === activePath) return true;
+    if (activeService && stepPath === `${activeService}/${activePath}`) return true;
+    return false;
+  };
+  const visit = (
+    sliceIndex: number,
+    steps: readonly Api.ReadingChainStep[],
+    prefix: readonly number[],
+    ancestors: readonly string[],
+    parentService: string | undefined,
+  ) => {
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i]!;
+      const service = step.service ?? parentService;
+      const indices = [...prefix, i];
+      const stepKey = readingChainStepKey(sliceIndex, indices);
+      if (matchesPath(step.path, service)) {
+        const score =
+          activeLine === undefined
+            ? 0
+            : step.line === activeLine
+              ? 0
+              : step.line < activeLine
+                ? (activeLine - step.line) * 2
+                : (step.line - activeLine) * 2 + 1;
+        if (!best || score < best.score) {
+          best = { sliceIndex, stepKey, ancestorKeys: ancestors, score };
+        }
+      }
+      if (step.children && step.children.length > 0) {
+        visit(sliceIndex, step.children, indices, [...ancestors, stepKey], service);
+      }
+    }
+  };
+  for (let s = 0; s < chain.slices.length; s++) {
+    visit(s, chain.slices[s]!.steps, [], [readingChainSliceKey(s)], undefined);
+  }
+  if (!best) return null;
+  const { sliceIndex, stepKey, ancestorKeys } = best;
+  return { sliceIndex, stepKey, ancestorKeys };
 }
