@@ -17,17 +17,19 @@ export const iconClass =
 export function Tool({
   icon: Icon,
   label,
+  shortcut,
   onClick,
   disabled = false,
 }: {
   icon: LucideIcon;
   label: string;
+  shortcut?: string;
   onClick: () => void;
   disabled?: boolean;
 }) {
   return (
     <SharedTooltipTrigger
-      label={label}
+      label={shortcut ? `${label} (${shortcut})` : label}
       render={
         <button
           type="button"

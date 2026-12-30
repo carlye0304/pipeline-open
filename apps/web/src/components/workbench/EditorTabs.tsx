@@ -14,14 +14,14 @@ import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { useGT } from "gt-react";
-import { Check, Ellipsis, Pin, Search, X } from "lucide-react";
+import { Check, Ellipsis, History, Pin, Search, TextSearch, X } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { type FileContextMenuAction, useFileContextMenu } from "~/fileContextMenu";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuShortcut, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { FileIcon, iconClass } from "./common";
@@ -73,6 +73,9 @@ export function EditorTabs({
   onTogglePin,
   onRevealInTree,
   onSearch,
+  onFindInFile,
+  onFindInFiles,
+  onRecentFiles,
   onInsert,
 }: {
   environmentId: EnvironmentId;
@@ -90,9 +93,13 @@ export function EditorTabs({
   }) => void;
   onRevealInTree: (path: string) => void;
   onSearch: () => void;
+  onFindInFile: () => void;
+  onFindInFiles: () => void;
+  onRecentFiles: () => void;
   onInsert: ((text: string) => boolean) | undefined;
 }) {
   const gt = useGT();
+  const isMac = isMacPlatform(navigator.platform);
   const fileContextMenu = useFileContextMenu(environmentId);
   const currentActivePath = activePath || null;
 
@@ -347,8 +354,25 @@ export function EditorTabs({
         <MenuPopup align="end">
           <MenuItem onClick={onSearch}>
             <Search />
-            {gt`Find file or symbol`} ⌘P
+            {gt`Search Everywhere`}
+            <MenuShortcut>⇧⇧</MenuShortcut>
           </MenuItem>
+          <MenuItem onClick={onFindInFile} disabled={!activePath}>
+            <Search />
+            {gt`Find in File`}
+            <MenuShortcut>{isMac ? "⌘F" : "Ctrl+F"}</MenuShortcut>
+          </MenuItem>
+          <MenuItem onClick={onFindInFiles}>
+            <TextSearch />
+            {gt`Find in Files`}
+            <MenuShortcut>{isMac ? "⌘⇧F" : "Ctrl+Shift+F"}</MenuShortcut>
+          </MenuItem>
+          <MenuItem onClick={onRecentFiles}>
+            <History />
+            {gt`Recent Files`}
+            <MenuShortcut>{isMac ? "⌘E" : "Ctrl+E"}</MenuShortcut>
+          </MenuItem>
+          {tabs.length > 0 && <MenuSeparator />}
           {tabs.map((tab) => (
             <MenuItem key={tab.path} onClick={() => onSelect(tab)}>
               <FileIcon path={tab.path} />

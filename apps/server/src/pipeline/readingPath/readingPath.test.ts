@@ -756,4 +756,154 @@ describe("Code workbench", () => {
       assert.include(refused.message, "not found");
     }).pipe(Effect.provide(mcpLayer));
   });
+
+  it.live(
+    "supports symbol search, case/word/regex flags, file masks, directories, and scoped search",
+    () =>
+      Effect.gen(function* () {
+        const repo = yield* fixture();
+        const srcDir = repo.path.join(repo.repoPath, "src");
+        yield* repo.fs.makeDirectory(srcDir, { recursive: true });
+        yield* repo.fs.writeFileString(
+          repo.path.join(srcDir, "calc.ts"),
+          [
+            "export class TaxCalculator {",
+            "  calculateTax(amount: number) {",
+            "    const tax = amount * 2;",
+            "    return tax;",
+            "  }",
+            "}",
+            "",
+          ].join("\n"),
+        );
+        yield* repo.fs.writeFileString(
+          repo.path.join(srcDir, "calc.test.ts"),
+          "export function checkTax() {\n  return 1;\n}\n",
+        );
+
+        const service = yield* ReadingPath.ReadingPathService;
+        const workspace = yield* service.workspace({ projectId, service: "service" });
+        const request = { projectId, snapshot: workspace.snapshot };
+
+        // Symbol search with camelCase fuzzy matching and kind metadata.
+        const camelSymbols = yield* service.search({
+          ...request,
+          query: "TC",
+          changed: false,
+          mode: "symbols",
+        });
+        assert.isTrue(
+          camelSymbols.some(
+            (hit) =>
+              hit.path === "src/calc.ts" &&
+              hit.symbolName === "TaxCalculator" &&
+              hit.symbolKind === "Class" &&
+              hit.line === 1 &&
+              hit.endColumn === hit.column + "TaxCalculator".length,
+          ),
+        );
+
+        const methodSymbols = yield* service.search({
+          ...request,
+          query: "calculateTax",
+          changed: false,
+          mode: "symbols",
+        });
+        assert.isTrue(
+          methodSymbols.some(
+            (hit) =>
+              hit.path === "src/calc.ts" &&
+              hit.symbolName === "calculateTax" &&
+              hit.symbolKind === "Method" &&
+              hit.line === 2,
+          ),
+        );
+
+        // Case-sensitive and whole-word filtering.
+        const caseHits = yield* service.search({
+          ...request,
+          query: "Tax",
+          changed: false,
+          caseSensitive: true,
+          directory: "src",
+        });
+        assert.isTrue(caseHits.every((hit) => hit.snippet.includes("Tax")));
+        assert.isFalse(caseHits.some((hit) => hit.line === 3));
+
+        const wholeWordHits = yield* service.search({
+          ...request,
+          query: "tax",
+          changed: false,
+          caseSensitive: true,
+          wholeWord: true,
+          directory: "src",
+        });
+        assert.sameMembers(
+          wholeWordHits.map((hit) => hit.line),
+          [3, 4],
+        );
+
+        // Regex search with exact endColumn and safe handling of invalid patterns.
+        const regexHits = yield* service.search({
+          ...request,
+          query: "return\\s+value\\s*\\*\\s*2",
+          changed: false,
+          regex: true,
+        });
+        assert.equal(regexHits.length, 1);
+        assert.equal(regexHits[0]?.path, "b.ts");
+        assert.equal(regexHits[0]?.line, 2);
+        assert.equal(
+          (regexHits[0]?.endColumn ?? 0) - (regexHits[0]?.column ?? 0),
+          "return value * 2".length,
+        );
+
+        const invalidRegexHits = yield* service.search({
+          ...request,
+          query: "[unclosed",
+          changed: false,
+          regex: true,
+        });
+        assert.isEmpty(invalidRegexHits);
+
+        // File masks with exclusions, named scopes, and explicit paths.
+        const maskedHits = yield* service.search({
+          ...request,
+          query: "export",
+          changed: false,
+          fileMask: "*.ts, !*.test.ts",
+        });
+        assert.isNotEmpty(maskedHits);
+        assert.isTrue(
+          maskedHits.every((hit) => hit.path.endsWith(".ts") && !hit.path.endsWith(".test.ts")),
+        );
+
+        const testScopeHits = yield* service.search({
+          ...request,
+          query: "export",
+          changed: false,
+          scope: "tests",
+        });
+        assert.sameMembers(
+          [...new Set(testScopeHits.map((hit) => hit.path))],
+          ["a.test.ts", "src/calc.test.ts"],
+        );
+
+        const prodScopeHits = yield* service.search({
+          ...request,
+          query: "export",
+          changed: false,
+          scope: "production",
+        });
+        assert.isFalse(prodScopeHits.some((hit) => hit.path.endsWith(".test.ts")));
+
+        const explicitPathHits = yield* service.search({
+          ...request,
+          query: "export",
+          changed: false,
+          paths: ["b.ts"],
+        });
+        assert.sameMembers([...new Set(explicitPathHits.map((hit) => hit.path))], ["b.ts"]);
+      }).pipe(Effect.provide(layer)),
+  );
 });

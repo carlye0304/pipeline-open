@@ -167,16 +167,27 @@ export const SearchRequest = Schema.Struct({
   ...context,
   query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(180)),
   changed: Schema.Boolean,
+  mode: Schema.optionalKey(Schema.Literals(["text", "symbols"])),
+  caseSensitive: Schema.optionalKey(Schema.Boolean),
+  wholeWord: Schema.optionalKey(Schema.Boolean),
+  regex: Schema.optionalKey(Schema.Boolean),
+  fileMask: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+  directory: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
+  scope: Schema.optionalKey(Schema.Literals(["all", "changed", "production", "tests"])),
+  paths: Schema.optionalKey(Schema.Array(RepoPath).check(Schema.isMaxLength(500))),
 });
 const Location = Schema.Struct({
   path: RepoPath,
   line: PositiveInt,
   column: PositiveInt,
+  endColumn: Schema.optionalKey(PositiveInt),
   snippet: Schema.String,
   imported: Schema.Boolean,
   kind: Schema.optionalKey(
     Schema.Literals(["import", "export", "write", "read", "call", "comment", "type"]),
   ),
+  symbolName: Schema.optionalKey(Schema.String),
+  symbolKind: Schema.optionalKey(Schema.String),
   inTests: Schema.optionalKey(Schema.Boolean),
 });
 export type CodeLocation = typeof Location.Type;

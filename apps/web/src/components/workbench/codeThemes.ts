@@ -137,6 +137,12 @@ export function useCodeTheme() {
     "--code-guide": theme?.gutterBorder ?? "var(--contrast-border)",
     "--code-active":
       theme?.activeLine ?? "color-mix(in srgb, var(--primary) 7%, var(--background))",
+    "--code-popup": isDark ? (theme?.popupBg ?? "#26282c") : (theme?.bg ?? "#ffffff"),
+    "--code-chrome": isDark
+      ? (theme?.gutterBg ?? "#1e1f22")
+      : theme && theme.gutterBg !== theme.bg
+        ? theme.gutterBg
+        : "#f7f8fa",
     "--popover": theme?.popupBg ?? (isDark ? "#2b2d30" : "#f7f8fa"),
     "--contrast-popover-foreground": theme?.fg ?? (isDark ? "#dfe1e5" : "#1f2328"),
     "--code-selection": isDark ? "#2e436e" : "#d4e2ff",

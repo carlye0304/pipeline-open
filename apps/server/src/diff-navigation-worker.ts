@@ -99,6 +99,252 @@ const IDENTIFIER_CHAR = /[\p{L}\d_$]/u;
 const HAS_NON_ASCII = /[^\x00-\x7f]/;
 const NON_ASCII_CWL = /[\p{Changes_When_Lowercased}--[\x00-\x7f]]/v;
 const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/g;
+const MAX_SEARCH_RESULTS = 500;
+const MAX_SYMBOL_RESULTS = 150;
+
+interface ExtractedSymbol {
+  readonly name: string;
+  readonly lower: string;
+  readonly kind: string;
+  readonly line: number;
+  readonly column: number;
+  readonly snippet: string;
+}
+
+const SYMBOL_DECLARATION_PATTERNS: ReadonlyArray<{
+  readonly re: RegExp;
+  readonly kind: (match: RegExpExecArray) => string;
+  readonly nameGroup: number;
+}> = [
+  {
+    re: /^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function\*?\s+([\p{L}_$][\p{L}\d_$]*)/u,
+    kind: () => "Function",
+    nameGroup: 1,
+  },
+  {
+    re: /^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?(class|interface|type|enum|namespace)\s+([\p{L}_$][\p{L}\d_$]*)/u,
+    kind: (m) => {
+      const kw = m[1]!;
+      return kw.slice(0, 1).toUpperCase() + kw.slice(1);
+    },
+    nameGroup: 2,
+  },
+  {
+    re: /^(?:export\s+)?(?:declare\s+)?(const|let|var)\s+([\p{L}_$][\p{L}\d_$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(|function\b|[\p{L}_$][\p{L}\d_$]*\s*=>)/u,
+    kind: () => "Function",
+    nameGroup: 2,
+  },
+  {
+    re: /^export\s+(?:declare\s+)?(const|let|var)\s+([\p{L}_$][\p{L}\d_$]*)\b/u,
+    kind: (m) => (m[1] === "const" ? "Const" : "Variable"),
+    nameGroup: 2,
+  },
+  {
+    re: /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+(?:"[^"]*"\s+)?)?(fn|struct|enum|trait|type|const|static|mod)\s+([\p{L}_$][\p{L}\d_$]*)/u,
+    kind: (m) => {
+      const kw = m[1]!;
+      if (kw === "fn") return "Function";
+      return kw.slice(0, 1).toUpperCase() + kw.slice(1);
+    },
+    nameGroup: 2,
+  },
+  {
+    re: /^(?:async\s+)?(def|class)\s+([\p{L}_$][\p{L}\d_$]*)/u,
+    kind: (m) => (m[1] === "def" ? "Function" : "Class"),
+    nameGroup: 2,
+  },
+  {
+    re: /^func\s+(?:\([^)]*\)\s+)?([\p{L}_$][\p{L}\d_$]*)\s*[([<]/u,
+    kind: () => "Function",
+    nameGroup: 1,
+  },
+  {
+    re: /^(?:(?:public|private|protected|internal|open|final|abstract|static|override|suspend|inline|readonly|virtual|sealed)\s+)+(?:async\s+)?(?:(class|interface|enum|struct|record|object|protocol|fun|func)\s+)?([\p{L}_$][\p{L}\d_$]*)\s*(?:[<(={:]|\bextends\b|\bimplements\b)/u,
+    kind: (m) => {
+      const kw = m[1];
+      if (!kw) return "Method";
+      if (kw === "fun" || kw === "func") return "Function";
+      return kw.slice(0, 1).toUpperCase() + kw.slice(1);
+    },
+    nameGroup: 2,
+  },
+];
+
+const METHOD_SKIP_NAMES = new Set([
+  "if",
+  "for",
+  "while",
+  "switch",
+  "catch",
+  "return",
+  "throw",
+  "new",
+  "typeof",
+  "delete",
+  "await",
+  "super",
+  "else",
+  "do",
+  "try",
+]);
+
+function extractFileSymbols(path: string, text: string): ExtractedSymbol[] {
+  if (
+    /\.(?:jsonc?|md|mdx|markdown|rst|txt|adoc|ya?ml|toml|xml|css|scss|sass|wxss|html?|wxml|svg|sql)$/i.test(
+      path,
+    )
+  ) {
+    return [];
+  }
+  const symbols: ExtractedSymbol[] = [];
+  const lines = text.split("\n");
+  const isCodeWithMethods = /\.(?:[cm]?[jt]sx?|java|kt|swift|cs|php|dart)$/i.test(path);
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    const trimmed = raw.trimStart();
+    if (
+      !trimmed ||
+      trimmed.startsWith("//") ||
+      trimmed.startsWith("*") ||
+      trimmed.startsWith("#")
+    ) {
+      continue;
+    }
+    const indent = raw.length - trimmed.length;
+    let matched = false;
+    for (const pattern of SYMBOL_DECLARATION_PATTERNS) {
+      const m = pattern.re.exec(trimmed);
+      if (!m) continue;
+      const name = m[pattern.nameGroup]!;
+      if (METHOD_SKIP_NAMES.has(name)) continue;
+      const relCol = m[0].lastIndexOf(name);
+      symbols.push({
+        name,
+        lower: name.toLowerCase(),
+        kind: pattern.kind(m),
+        line: i + 1,
+        column: indent + Math.max(0, relCol) + 1,
+        snippet: trimmed.slice(0, 240),
+      });
+      matched = true;
+      break;
+    }
+    if (!matched && isCodeWithMethods && indent > 0 && indent <= 8) {
+      const methodMatch =
+        /^(?:async\s+)?(?:get\s+|set\s+)?([\p{L}_$][\p{L}\d_$]*)\s*(?:<[^>]*>)?\([^)]*\)\s*(?::[^{;]+)?\{/u.exec(
+          trimmed,
+        );
+      if (methodMatch) {
+        const name = methodMatch[1]!;
+        if (!METHOD_SKIP_NAMES.has(name)) {
+          const relCol = methodMatch[0].indexOf(name);
+          symbols.push({
+            name,
+            lower: name.toLowerCase(),
+            kind: "Method",
+            line: i + 1,
+            column: indent + Math.max(0, relCol) + 1,
+            snippet: trimmed.slice(0, 240),
+          });
+        }
+      }
+    }
+  }
+  return symbols;
+}
+
+function isWordBoundary(text: string, index: number): boolean {
+  if (index === 0) return true;
+  const prev = text.charCodeAt(index - 1);
+  const curr = text.charCodeAt(index);
+  if (prev === 95 || prev === 45 || prev === 46 || prev === 47 || prev === 36) return true;
+  return prev >= 97 && prev <= 122 && curr >= 65 && curr <= 90;
+}
+
+function scoreFuzzySymbol(name: string, lower: string, query: string, lowerQuery: string): number {
+  if (name === query) return 1000;
+  if (lower === lowerQuery) return 900;
+  if (name.startsWith(query)) return 750 - name.length * 0.5;
+  if (lower.startsWith(lowerQuery)) return 650 - name.length * 0.5;
+  const sub = lower.indexOf(lowerQuery);
+  if (sub >= 0) {
+    return (isWordBoundary(name, sub) ? 500 : 350) - sub * 2 - name.length * 0.5;
+  }
+  let pos = 0;
+  let score = 0;
+  let prev = -1;
+  for (let i = 0; i < lowerQuery.length; i++) {
+    const ch = lowerQuery[i]!;
+    let found = -1;
+    for (let j = pos; j < lower.length; j++) {
+      if (lower[j] === ch) {
+        if (found < 0 || isWordBoundary(name, j)) {
+          found = j;
+          if (isWordBoundary(name, j)) break;
+        }
+      }
+    }
+    if (found < 0) return -1;
+    if (found === prev + 1) score += 18;
+    else if (isWordBoundary(name, found)) score += 14;
+    else score += 4;
+    prev = found;
+    pos = found + 1;
+  }
+  return score - name.length * 0.25;
+}
+
+function globToRegExp(glob: string): RegExp {
+  let out = "^";
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i]!;
+    if (ch === "*") {
+      if (glob[i + 1] === "*") {
+        out += ".*";
+        i++;
+      } else {
+        out += "[^/]*";
+      }
+    } else if (ch === "?") {
+      out += "[^/]";
+    } else {
+      out += escapeRegExp(ch);
+    }
+  }
+  out += "$";
+  return new RegExp(out, "i");
+}
+
+function compileFileMask(rawMask: string | undefined): ((repoPath: string) => boolean) | null {
+  if (!rawMask) return null;
+  const tokens = rawMask
+    .split(/[\s,;]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return null;
+  const include: Array<{ readonly re: RegExp; readonly matchPath: boolean }> = [];
+  const exclude: Array<{ readonly re: RegExp; readonly matchPath: boolean }> = [];
+  for (const token of tokens) {
+    const negated = token.startsWith("!");
+    const pattern = negated ? token.slice(1) : token;
+    if (!pattern) continue;
+    const entry = { re: globToRegExp(pattern), matchPath: pattern.includes("/") };
+    if (negated) exclude.push(entry);
+    else include.push(entry);
+  }
+  if (include.length === 0 && exclude.length === 0) return null;
+  return (repoPath: string) => {
+    const slashIdx = repoPath.lastIndexOf("/");
+    const base = slashIdx < 0 ? repoPath : repoPath.slice(slashIdx + 1);
+    if (include.length > 0 && !include.some((m) => m.re.test(m.matchPath ? repoPath : base))) {
+      return false;
+    }
+    if (exclude.some((m) => m.re.test(m.matchPath ? repoPath : base))) {
+      return false;
+    }
+    return true;
+  };
+}
 
 function hasExactIdentifier(text: string, query: string): boolean {
   if (!query) return false;
@@ -422,6 +668,11 @@ function project(workspace: Workspace) {
     column: number,
     text: string,
     usage?: CodeLocation["kind"],
+    extra?: {
+      readonly endColumn?: number;
+      readonly symbolName?: string;
+      readonly symbolKind?: string;
+    },
   ): CodeLocation {
     const kind =
       usage ??
@@ -441,9 +692,12 @@ function project(workspace: Workspace) {
       path,
       line,
       column,
+      ...(extra?.endColumn !== undefined ? { endColumn: extra.endColumn } : {}),
       snippet: text.slice(offset, offset + 360).trim(),
       imported: kind === "import" || kind === "export",
       kind,
+      ...(extra?.symbolName !== undefined ? { symbolName: extra.symbolName } : {}),
+      ...(extra?.symbolKind !== undefined ? { symbolKind: extra.symbolKind } : {}),
       inTests: isTestChangedFile(path),
     };
   }
@@ -458,6 +712,7 @@ function project(workspace: Workspace) {
     readonly changedIds: number[];
     readonly allIds: number[];
     readonly rawTexts: (string | undefined)[];
+    readonly symbols: (readonly ExtractedSymbol[] | undefined)[];
     readonly isAscii: Uint8Array;
     readonly unsearchable: Uint8Array;
     readonly stamps: Float64Array;
@@ -575,6 +830,7 @@ function project(workspace: Workspace) {
         idx.cachedChars -= prev.length;
         idx.rawTexts[id] = undefined;
       }
+      idx.symbols[id] = undefined;
       if (!initialBuild && idx.stamps[id]! >= 0) idx.reindexedCount++;
       idx.stamps[id] = -1;
       idx.sizes[id] = -1;
@@ -610,6 +866,7 @@ function project(workspace: Workspace) {
     }
     if (unchanged) return text;
     idx.unsearchable[id] = 0;
+    idx.symbols[id] = undefined;
     const prev = idx.rawTexts[id];
     if (prev !== undefined) idx.cachedChars -= prev.length;
     if (text.length <= MAX_CACHED_FILE_CHARS && idx.cachedChars + text.length <= MAX_INDEX_CHARS) {
@@ -666,6 +923,7 @@ function project(workspace: Workspace) {
       changedIds,
       allIds,
       rawTexts: new Array<string | undefined>(paths.length),
+      symbols: new Array<readonly ExtractedSymbol[] | undefined>(paths.length),
       isAscii: new Uint8Array(paths.length),
       unsearchable: new Uint8Array(paths.length),
       stamps: new Float64Array(paths.length).fill(-2),
@@ -816,19 +1074,45 @@ function project(workspace: Workspace) {
     regex: RegExp | null,
     mode: "text" | "identifier" | "supplemental",
     rows: CodeLocation[],
+    options?: {
+      readonly wholeWord?: boolean;
+      readonly isUserRegex?: boolean;
+      readonly maxResults?: number;
+    },
   ): boolean {
+    const maxResults = options?.maxResults ?? 300;
+    const wholeWord = options?.wholeWord ?? exact;
+    const isUserRegex = options?.isUserRegex ?? false;
     const commentsOnly = mode === "supplemental" && supported.test(path);
     const scanner = commentsOnly
       ? ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text)
       : null;
-    if (regex && isAscii) {
+    if (regex && (isAscii || isUserRegex)) {
       regex.lastIndex = 0;
       let match = regex.exec(text);
       if (!match) return false;
       let lineNo = 1;
       let countedUntil = 0;
       while (match) {
+        const matchedText = match[0]!;
+        if (matchedText.length === 0) {
+          regex.lastIndex = match.index + 1;
+          if (regex.lastIndex > text.length) break;
+          match = regex.exec(text);
+          continue;
+        }
         const pos = match.index;
+        const boundaryBlocked =
+          wholeWord &&
+          !isUserRegex &&
+          ((pos > 0 && IDENTIFIER_CHAR.test(text[pos - 1]!)) ||
+            (pos + matchedText.length < text.length &&
+              IDENTIFIER_CHAR.test(text[pos + matchedText.length]!)));
+        if (boundaryBlocked) {
+          regex.lastIndex = pos + matchedText.length;
+          match = regex.exec(text);
+          continue;
+        }
         const lineStart = pos === 0 ? 0 : text.lastIndexOf("\n", pos - 1) + 1;
         while (countedUntil < lineStart) {
           const nl = text.indexOf("\n", countedUntil);
@@ -840,8 +1124,9 @@ function project(workspace: Workspace) {
         const lineEnd = rawEnd < 0 ? text.length : rawEnd;
         const line = text.slice(lineStart, lineEnd);
         const col = pos - lineStart;
-        rows.push(location(path, lineNo, col + 1, line));
-        if (rows.length === 300) return true;
+        const endCol = Math.min(line.length, col + matchedText.length);
+        rows.push(location(path, lineNo, col + 1, line, undefined, { endColumn: endCol + 1 }));
+        if (rows.length >= maxResults) return true;
         if (lineEnd >= text.length) break;
         regex.lastIndex = lineEnd + 1;
         match = regex.exec(text);
@@ -862,6 +1147,13 @@ function project(workspace: Workspace) {
           col >= 0;
           col = lower.indexOf(query, col + query.length)
         ) {
+          if (
+            wholeWord &&
+            ((col > 0 && IDENTIFIER_CHAR.test(line[col - 1]!)) ||
+              (col + query.length < line.length && IDENTIFIER_CHAR.test(line[col + query.length]!)))
+          ) {
+            continue;
+          }
           if (scanner) {
             while (scanner.getTextPos() <= start + col) scanner.scan();
             const token = scanner.getToken();
@@ -871,8 +1163,12 @@ function project(workspace: Workspace) {
             )
               continue;
           }
-          rows.push(location(path, index + 1, col + 1, line, scanner ? "comment" : undefined));
-          if (rows.length === 300) return true;
+          rows.push(
+            location(path, index + 1, col + 1, line, scanner ? "comment" : undefined, {
+              endColumn: col + query.length + 1,
+            }),
+          );
+          if (rows.length >= maxResults) return true;
           break;
         }
       }
@@ -885,7 +1181,7 @@ function project(workspace: Workspace) {
     let curLine = "";
     while (pos >= 0) {
       const boundaryBlocked =
-        exact &&
+        wholeWord &&
         ((pos > 0 && IDENTIFIER_CHAR.test(text[pos - 1]!)) ||
           (pos + query.length < text.length && IDENTIFIER_CHAR.test(text[pos + query.length]!)));
       if (boundaryBlocked) {
@@ -916,8 +1212,12 @@ function project(workspace: Workspace) {
         curLine = text.slice(curLineStart, curLineEnd);
       }
       const col = pos - curLineStart;
-      rows.push(location(path, lineNo, col + 1, curLine, scanner ? "comment" : undefined));
-      if (rows.length === 300) return true;
+      rows.push(
+        location(path, lineNo, col + 1, curLine, scanner ? "comment" : undefined, {
+          endColumn: col + query.length + 1,
+        }),
+      );
+      if (rows.length >= maxResults) return true;
       if (!exact) {
         if (curLineEnd >= text.length) break;
         pos = haystack.indexOf(query, curLineEnd + 1);
@@ -928,28 +1228,152 @@ function project(workspace: Workspace) {
     return false;
   }
 
+  function makePathFilter(
+    input: Pick<
+      typeof SearchRequest.Type,
+      "changed" | "scope" | "fileMask" | "directory" | "paths"
+    >,
+  ): ((path: string) => boolean) | null {
+    const scope = input.scope ?? (input.changed ? "changed" : "all");
+    const maskMatcher = compileFileMask(input.fileMask);
+    const rawDir =
+      input.directory
+        ?.trim()
+        .replaceAll("\\", "/")
+        .replace(/^\/+|\/+$/g, "") ?? "";
+    const dirPrefix = rawDir ? rawDir + "/" : "";
+    const pathSet = input.paths ? new Set(input.paths) : null;
+    if (scope === "all" && !maskMatcher && !dirPrefix && !pathSet) return null;
+    return (path: string) => {
+      if (pathSet && !pathSet.has(path)) return false;
+      if (scope === "changed" && !changed.has(path)) return false;
+      if (scope === "tests" && !isTestChangedFile(path)) return false;
+      if (scope === "production" && isTestChangedFile(path)) return false;
+      if (dirPrefix && !path.startsWith(dirPrefix) && path !== rawDir) return false;
+      if (maskMatcher && !maskMatcher(path)) return false;
+      return true;
+    };
+  }
+
+  function searchSymbols(
+    input: Pick<
+      typeof SearchRequest.Type,
+      "query" | "changed" | "scope" | "fileMask" | "directory" | "paths"
+    >,
+  ): CodeLocation[] {
+    const q = input.query.trim();
+    if (!q || q.includes("\n")) return [];
+    const lowerQuery = q.toLowerCase();
+    const dirCache = new Map<string, boolean>();
+    const pathFilter = makePathFilter(input);
+    const idx = ensureSearchIndex(dirCache);
+    const changedOnly = (input.scope ?? (input.changed ? "changed" : "all")) === "changed";
+    refreshBeforeSearch(idx, changedOnly, dirCache);
+    const ids = changedOnly ? idx.changedIds : idx.allIds;
+    const scored: Array<{ readonly score: number; readonly loc: CodeLocation }> = [];
+    for (let ci = 0; ci < ids.length; ci++) {
+      const id = ids[ci]!;
+      const path = idx.paths[id]!;
+      if (pathFilter && !pathFilter(path)) continue;
+      let syms = idx.symbols[id];
+      if (!syms) {
+        const text = loadAndIndexFile(idx, id, false, undefined, dirCache, false);
+        if (!text) continue;
+        syms = extractFileSymbols(path, text);
+        idx.symbols[id] = syms;
+      }
+      for (let si = 0; si < syms.length; si++) {
+        const sym = syms[si]!;
+        const score = scoreFuzzySymbol(sym.name, sym.lower, q, lowerQuery);
+        if (score < 0) continue;
+        scored.push({
+          score: score + (changed.has(path) ? 20 : 0),
+          loc: location(path, sym.line, sym.column, sym.snippet, undefined, {
+            endColumn: sym.column + sym.name.length,
+            symbolName: sym.name,
+            symbolKind: sym.kind,
+          }),
+        });
+      }
+    }
+    scored.sort(
+      (a, b) =>
+        b.score - a.score || a.loc.path.localeCompare(b.loc.path) || a.loc.line - b.loc.line,
+    );
+    return scored.slice(0, MAX_SYMBOL_RESULTS).map((entry) => entry.loc);
+  }
+
   function search(
-    input: Pick<typeof SearchRequest.Type, "query" | "changed">,
+    input: Pick<
+      typeof SearchRequest.Type,
+      | "query"
+      | "changed"
+      | "mode"
+      | "caseSensitive"
+      | "wholeWord"
+      | "regex"
+      | "fileMask"
+      | "directory"
+      | "scope"
+      | "paths"
+    >,
     mode: "text" | "identifier" | "supplemental" = "text",
   ) {
+    if (mode === "text" && input.mode === "symbols") {
+      return searchSymbols(input);
+    }
     if (!input.query || input.query.includes("\n")) return [];
-    const exact = mode !== "text";
+    const caseSensitive = mode !== "text" || Boolean(input.caseSensitive);
+    const wholeWord = mode !== "text" || Boolean(input.wholeWord);
+    const isUserRegex = mode === "text" && Boolean(input.regex);
+    const changedOnly = (input.scope ?? (input.changed ? "changed" : "all")) === "changed";
     const lowerQuery = input.query.toLowerCase();
-    const query = exact ? input.query : lowerQuery;
+    const query = caseSensitive ? input.query : lowerQuery;
     const queryIsAscii = !HAS_NON_ASCII.test(input.query);
-    const regex = !exact && queryIsAscii ? new RegExp(escapeRegExp(input.query), "ig") : null;
+    let regex: RegExp | null = null;
+    if (isUserRegex) {
+      const source = wholeWord ? `\\b(?:${input.query})\\b` : input.query;
+      try {
+        regex = new RegExp(source, caseSensitive ? "g" : "ig");
+      } catch {
+        return [];
+      }
+    } else if (!caseSensitive && queryIsAscii) {
+      regex = new RegExp(escapeRegExp(input.query), "ig");
+    }
     const dirCache = new Map<string, boolean>();
+    const pathFilter = makePathFilter(input);
     const rows: CodeLocation[] = [];
+    const searchOpts = {
+      wholeWord,
+      isUserRegex,
+      maxResults: mode === "text" ? MAX_SEARCH_RESULTS : 300,
+    };
 
-    // Avoid building the full workspace index when only changed files are searched on a cold worker.
-    if (input.changed && searchIndex === null) {
-      for (const path of files) {
-        if (!changed.has(path) || !searchable.test(path)) continue;
+    // Avoid building the full workspace index when only changed or explicit paths are searched on a cold worker.
+    if ((changedOnly || input.paths) && searchIndex === null) {
+      const targetFiles = input.paths
+        ? input.paths.filter((path) => allowed.has(path) && searchable.test(path))
+        : files.filter((path) => changed.has(path) && searchable.test(path));
+      for (const path of targetFiles) {
+        if (pathFilter && !pathFilter(path)) continue;
         const file = absolute(path);
         if (!lstatReadable(file, dirCache)) continue;
         const text = readDecodedFile(file);
         if (!text || text.includes("\0")) continue;
-        if (searchInFile(path, text, !NON_ASCII_CWL.test(text), exact, query, regex, mode, rows)) {
+        if (
+          searchInFile(
+            path,
+            text,
+            !NON_ASCII_CWL.test(text),
+            caseSensitive,
+            query,
+            regex,
+            mode,
+            rows,
+            searchOpts,
+          )
+        ) {
           return rows;
         }
       }
@@ -957,15 +1381,28 @@ function project(workspace: Workspace) {
     }
 
     const idx = ensureSearchIndex(dirCache);
-    refreshBeforeSearch(idx, input.changed, dirCache);
-    // Exact non-ASCII searches bypass the lowercased 4-gram index to preserve context-sensitive case forms (e.g. Greek Σ).
-    const candidates = selectCandidates(idx, lowerQuery, input.changed, exact && !queryIsAscii);
+    refreshBeforeSearch(idx, changedOnly, dirCache);
+    const bypassIndex = isUserRegex || (caseSensitive && !queryIsAscii);
+    const candidates = selectCandidates(idx, lowerQuery, changedOnly, bypassIndex);
     for (let ci = 0; ci < candidates.length; ci++) {
       const id = candidates[ci]!;
       const path = idx.paths[id]!;
+      if (pathFilter && !pathFilter(path)) continue;
       const text = loadAndIndexFile(idx, id, false, undefined, dirCache, false);
       if (!text) continue;
-      if (searchInFile(path, text, idx.isAscii[id] === 1, exact, query, regex, mode, rows)) {
+      if (
+        searchInFile(
+          path,
+          text,
+          idx.isAscii[id] === 1,
+          caseSensitive,
+          query,
+          regex,
+          mode,
+          rows,
+          searchOpts,
+        )
+      ) {
         return rows;
       }
     }

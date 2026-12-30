@@ -28,7 +28,7 @@ import {
 import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ReadingChainRevealRequest } from "~/diffPanelStore";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { COMPOSER_MENTION_DRAG_TYPE } from "../chat/composerMentionDrag";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import {
@@ -69,6 +69,8 @@ export function FileTree({
   onSwitch,
   onHide,
   onSearch,
+  onFindInFiles,
+  onRecentFiles,
   onFile,
   folder,
   onInsert,
@@ -90,6 +92,8 @@ export function FileTree({
   onSwitch: (name: string) => void;
   onHide: () => void;
   onSearch: () => void;
+  onFindInFiles: () => void;
+  onRecentFiles: () => void;
   onFile: (path: string) => void;
   folder?: string | undefined;
   onInsert?: ((text: string) => boolean) | undefined;
@@ -97,6 +101,7 @@ export function FileTree({
   revealRequest?: { readonly path: string; readonly seq: number } | undefined;
 }) {
   const gt = useGT();
+  const isMac = isMacPlatform(navigator.platform);
   const [hideTests, setHideTests] = useHideTestFiles();
   const selected = path || folder || "";
   const [expanded, setExpanded] = useState(
@@ -351,8 +356,16 @@ export function FileTree({
             </MenuTrigger>
             <MenuPopup align="end">
               <MenuItem onClick={onSearch}>
-                {gt`Find file or symbol`}
-                <MenuShortcut>⌘P</MenuShortcut>
+                {gt`Search Everywhere`}
+                <MenuShortcut>⇧⇧</MenuShortcut>
+              </MenuItem>
+              <MenuItem onClick={onFindInFiles}>
+                {gt`Find in Files`}
+                <MenuShortcut>{isMac ? "⌘⇧F" : "Ctrl+Shift+F"}</MenuShortcut>
+              </MenuItem>
+              <MenuItem onClick={onRecentFiles}>
+                {gt`Recent Files`}
+                <MenuShortcut>{isMac ? "⌘E" : "Ctrl+E"}</MenuShortcut>
               </MenuItem>
               <MenuCheckboxItem
                 checked={hideTests}

@@ -1,6 +1,7 @@
 import type { DiffDestination } from "@t3tools/client-runtime/state/pipelineReadingPath";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
+  CodeLocation,
   Inspection,
   ReadingChain,
   WorkbenchDocument,
@@ -14,6 +15,7 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { useDiffPanelStore } from "~/diffPanelStore";
+import { isMacPlatform } from "~/lib/utils";
 import { act, render } from "../../test/render";
 import DiffPanel from "./DiffPanel";
 import { COMPOSER_MENTION_DRAG_TYPE } from "./chat/composerMentionDrag";
@@ -120,6 +122,7 @@ function setup(multiple = false) {
     AsyncResult.success<WorkbenchDocument>({ head: source, base: source, hunks: [] }),
   );
   const info = Atom.make(AsyncResult.success(inspection));
+  const emptySearch = Atom.make(AsyncResult.success<readonly CodeLocation[]>([]));
   stack.use(
     vi
       .spyOn(client, "workspace")
@@ -131,9 +134,20 @@ function setup(multiple = false) {
       .mockImplementation(({ input }) => (input.path === path ? file : other)),
   );
   stack.use(vi.spyOn(client, "inspect").mockReturnValue(info));
+  stack.use(vi.spyOn(client, "search").mockReturnValue(emptySearch));
+  useDiffPanelStore.setState({
+    recentFilesByWorkspaceKey: {},
+    recentLocationsByWorkspaceKey: {},
+    searchHistoryByKind: {},
+  });
   const key = "pipeline:code-theme";
   const previous = localStorage.getItem(key);
   stack.defer(() => {
+    useDiffPanelStore.setState({
+      recentFilesByWorkspaceKey: {},
+      recentLocationsByWorkspaceKey: {},
+      searchHistoryByKind: {},
+    });
     if (previous === null) localStorage.removeItem(key);
     else localStorage.setItem(key, previous);
   });
@@ -287,6 +301,57 @@ it("filters Code Vision usages and follows an occurrence with Back and Forward",
   await screen.getByRole("button", { name: "Back", exact: true }).click();
   await editorAt(path, 1);
   await screen.getByRole("button", { name: "Forward", exact: true }).click();
+  await editorAt(caller, 3);
+
+  const isMac = isMacPlatform(navigator.platform);
+  const dispatchNav = (
+    key: "ArrowLeft" | "ArrowRight",
+    target: EventTarget = window,
+    extra: Partial<KeyboardEventInit> = {},
+  ) => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      metaKey: isMac,
+      ctrlKey: !isMac,
+      bubbles: true,
+      cancelable: true,
+      ...extra,
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+
+  // Primary modifier + Left/Right navigates code history back and forward.
+  expect(dispatchNav("ArrowLeft").defaultPrevented).toBe(true);
+  await editorAt(path, 1);
+  expect(dispatchNav("ArrowRight").defaultPrevented).toBe(true);
+  await editorAt(caller, 3);
+
+  // Editable inputs and focused terminals keep their own cursor movement.
+  const input = document.createElement("input");
+  document.body.append(input);
+  try {
+    input.focus();
+    expect(dispatchNav("ArrowLeft", input).defaultPrevented).toBe(false);
+    await editorAt(caller, 3);
+  } finally {
+    input.remove();
+  }
+
+  const terminal = document.createElement("div");
+  terminal.dataset.terminalOwner = "drawer";
+  terminal.tabIndex = 0;
+  document.body.append(terminal);
+  try {
+    terminal.focus();
+    expect(dispatchNav("ArrowLeft", terminal).defaultPrevented).toBe(false);
+    await editorAt(caller, 3);
+  } finally {
+    terminal.remove();
+  }
+
+  // Extra modifiers (e.g. Shift) do not trigger history navigation.
+  expect(dispatchNav("ArrowLeft", window, { shiftKey: true }).defaultPrevented).toBe(false);
   await editorAt(caller, 3);
 });
 
@@ -644,4 +709,316 @@ it("pins reading chains to the review sidebar with multi-chain switching and unp
   await expect
     .element(screen.getByRole("tab", { name: "Changes" }))
     .toHaveAttribute("aria-selected", "true");
+});
+
+it("supports OpenIDEA Find in File (⌘F), Find in Files (⌘⇧F), and Search Everywhere (⇧⇧ / ⌥⌘O)", async () => {
+  using _queries = setup();
+  const isMac = isMacPlatform(navigator.platform);
+  const textHits: readonly CodeLocation[] = [
+    {
+      path: caller,
+      line: 3,
+      column: 15,
+      endColumn: 20,
+      snippet: "const total = price(2);",
+      imported: false,
+    },
+    {
+      path,
+      line: 1,
+      column: 17,
+      endColumn: 22,
+      snippet: "export function price(qty: number) {",
+      imported: false,
+    },
+  ];
+  const symbolHits: readonly CodeLocation[] = [
+    {
+      path,
+      line: 1,
+      column: 17,
+      endColumn: 22,
+      snippet: "export function price(qty: number) {",
+      imported: false,
+      symbolName: "price",
+      symbolKind: "Function",
+    },
+  ];
+  const textAtom = Atom.make(AsyncResult.success(textHits));
+  const symAtom = Atom.make(AsyncResult.success(symbolHits));
+  const searchSpy = vi
+    .spyOn(client, "search")
+    .mockImplementation(({ input }) => (input.mode === "symbols" ? symAtom : textAtom));
+
+  await using screen = await render(panel({ path, mode: "review" }));
+  await editorAt(path, 2);
+
+  const pressMod = (
+    key: string,
+    extra: Partial<KeyboardEventInit> = {},
+    target: EventTarget = window,
+  ) => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      metaKey: isMac,
+      ctrlKey: !isMac,
+      bubbles: true,
+      cancelable: true,
+      ...extra,
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+
+  // 1. Find in File (⌘F): counts matches, highlights active occurrence, steps with Enter/⌘G, validates regex.
+  expect(pressMod("f").defaultPrevented).toBe(true);
+  await expect.element(screen.getByRole("search", { name: "Find in file" })).toBeVisible();
+  const findInput = screen.getByRole("textbox", { name: "Find" });
+  await findInput.fill("tax");
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-find-count]")?.textContent).toBe("1/2"),
+  );
+  expect(
+    screen.container
+      .querySelector('[data-source-line="2"]')
+      ?.querySelector('[data-find-match="active"]')?.textContent,
+  ).toBe("tax");
+
+  // ⌘G steps to the second occurrence on line 4.
+  expect(pressMod("g", {}, findInput.element()).defaultPrevented).toBe(true);
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-find-count]")?.textContent).toBe("2/2"),
+  );
+  expect(
+    screen.container
+      .querySelector('[data-source-line="4"]')
+      ?.querySelector('[data-find-match="active"]')?.textContent,
+  ).toBe("tax");
+
+  // Regex toggle reports invalid patterns cleanly, and Escape closes the bar.
+  await screen.getByRole("button", { name: "Regex" }).click();
+  await findInput.fill("[bad");
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-find-count]")?.textContent).toBe("Bad regex"),
+  );
+  await act(() => {
+    findInput
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+  });
+  expect(screen.container.querySelector("[data-workbench-find-bar]")).toBeNull();
+
+  // 2. Find in Files (⌘⇧F): shows results + live code preview, Directory tab defaults to current folder, Enter opens hit.
+  expect(pressMod("f", { shiftKey: true }).defaultPrevented).toBe(true);
+  const findDialog = page.getByRole("dialog", { name: "Find in Files" });
+  await expect.element(findDialog).toBeVisible();
+  const globalInput = findDialog.getByRole("textbox", { name: "Text to find" });
+  await globalInput.fill("price");
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-find-in-files-status]")?.textContent).toContain(
+      "2 matches in 2 files",
+    ),
+  );
+  expect(screen.container.querySelector("[data-workbench-code-preview]")?.textContent).toContain(
+    "const total = price(2);",
+  );
+  await findDialog.getByRole("tab", { name: "Directory" }).click();
+  await expect.element(findDialog.getByRole("textbox", { name: "Directory" })).toHaveValue("src");
+  await findDialog.getByRole("tab", { name: "In Project" }).click();
+  await act(() => {
+    globalInput.element().focus();
+    globalInput
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+  });
+  await editorAt(caller, 3);
+  expect(screen.container.querySelector("[data-find-in-files]")).toBeNull();
+
+  // 3. Search Everywhere via Double Shift (⇧⇧): empty All tab lists Recent Files, Tab cycles to Files, supports file:line.
+  const tapShift = () => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Shift", bubbles: true, cancelable: true }),
+    );
+    window.dispatchEvent(
+      new KeyboardEvent("keyup", { key: "Shift", bubbles: true, cancelable: true }),
+    );
+  };
+  await act(() => {
+    tapShift();
+    tapShift();
+  });
+  const seDialog = page.getByRole("dialog", { name: "Search Everywhere" });
+  await expect.element(seDialog).toBeVisible();
+  await expect
+    .element(seDialog.getByRole("tab", { name: "All" }))
+    .toHaveAttribute("aria-selected", "true");
+  expect(seDialog.element().textContent).toContain("Recent Files");
+  const seInput = seDialog.getByRole("combobox", { name: "Search query" });
+  await act(() => {
+    seInput
+      .element()
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+  });
+  await expect
+    .element(seDialog.getByRole("tab", { name: "Files" }))
+    .toHaveAttribute("aria-selected", "true");
+  await seInput.fill("price:4");
+  await act(() => {
+    seInput
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+  });
+  await editorAt(path, 4);
+  expect(screen.container.querySelector("[data-search-everywhere]")).toBeNull();
+
+  // 4. Go to Symbol (⌥⌘O on macOS / Ctrl+Alt+Shift+N elsewhere), including macOS Option+O dead-char key ("ø").
+  searchSpy.mockClear();
+  expect(
+    pressMod(isMac ? "ø" : "n", {
+      code: isMac ? "KeyO" : "KeyN",
+      altKey: true,
+      shiftKey: !isMac,
+    }).defaultPrevented,
+  ).toBe(true);
+  const symDialog = page.getByRole("dialog", { name: "Search Everywhere" });
+  await expect
+    .element(symDialog.getByRole("tab", { name: "Symbols" }))
+    .toHaveAttribute("aria-selected", "true");
+  const symInput = symDialog.getByRole("combobox", { name: "Search query" });
+  await symInput.fill("price");
+  await vi.waitFor(() =>
+    expect(searchSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ mode: "symbols", query: "price" }),
+      }),
+    ),
+  );
+  await symDialog.getByRole("button", { name: "Preview" }).click();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-workbench-code-preview]")).not.toBeNull(),
+  );
+  await act(() => {
+    symInput
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+  });
+  await editorAt(path, 1);
+  expect(screen.container.querySelector("[data-search-everywhere]")).toBeNull();
+});
+
+it("supports OpenIDEA Recent Files (⌘E) and Recent Locations (⇧⌘E) with speed search and changed-only toggle", async () => {
+  using _queries = setup();
+  const isMac = isMacPlatform(navigator.platform);
+  await using screen = await render(panel({ path, mode: "review" }));
+  await editorAt(path, 2);
+
+  // Visit src/order.ts and README.md so MRU order is [README.md, src/order.ts, src/price.ts].
+  await screen.getByRole("tab", { name: "Files" }).click();
+  await screen.getByRole("button", { name: /order\.ts/ }).click();
+  await editorAt(caller, 1);
+  await screen.getByRole("button", { name: /README\.md/ }).click();
+  await editorAt("README.md", 1);
+
+  const pressMod = (key: string, extra: Partial<KeyboardEventInit> = {}) => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      metaKey: isMac,
+      ctrlKey: !isMac,
+      bubbles: true,
+      cancelable: true,
+      ...extra,
+    });
+    window.dispatchEvent(event);
+    return event;
+  };
+
+  // ⌘E preselects the previously visited file (src/order.ts) so ⌘E + Enter toggles between last two files.
+  expect(pressMod("e").defaultPrevented).toBe(true);
+  const recentDialog = page.getByRole("dialog", { name: "Recent Files" });
+  await expect.element(recentDialog).toBeVisible();
+  expect(
+    recentDialog
+      .element()
+      .querySelector(`[data-recent-file="${caller}"]`)
+      ?.getAttribute("aria-selected"),
+  ).toBe("true");
+  const filterInput = recentDialog.getByRole("textbox", { name: "Filter recent files" });
+  await act(() => {
+    filterInput
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+  });
+  await editorAt(caller, 1);
+
+  // Pressing ⌘E again while open toggles Show changed only -> shows only src/price.ts.
+  expect(pressMod("e").defaultPrevented).toBe(true);
+  await expect.element(page.getByRole("dialog", { name: "Recent Files" })).toBeVisible();
+  expect(pressMod("e").defaultPrevented).toBe(true);
+  const changedDialog = page.getByRole("dialog", { name: "Recently Changed Files" });
+  await expect.element(changedDialog).toBeVisible();
+  expect(changedDialog.element().querySelectorAll("[data-recent-file]")).toHaveLength(1);
+  expect(changedDialog.element().querySelector(`[data-recent-file="${path}"]`)).not.toBeNull();
+
+  // Turn Show changed only back off, type an unmatched speed-search query, and press Enter -> Search Everywhere (Files).
+  expect(pressMod("e").defaultPrevented).toBe(true);
+  const reopenedInput = page.getByRole("textbox", { name: "Filter recent files" });
+  await reopenedInput.fill("missing-file");
+  await expect
+    .element(page.getByText("No matching recent files. Press Enter to search all files."))
+    .toBeVisible();
+  await act(() => {
+    reopenedInput
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+  });
+  expect(screen.container.querySelector("[data-recent-files-popup]")).toBeNull();
+  const seDialog = page.getByRole("dialog", { name: "Search Everywhere" });
+  await expect.element(seDialog).toBeVisible();
+  await expect
+    .element(seDialog.getByRole("tab", { name: "Files" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect
+    .element(seDialog.getByRole("combobox", { name: "Search query" }))
+    .toHaveValue("missing-file");
+  await act(() => {
+    seDialog
+      .getByRole("combobox", { name: "Search query" })
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+  });
+
+  // ⇧⌘E opens Recent Locations with snippet cards; pressing ⇧⌘E again filters to changed locations and Enter jumps.
+  expect(pressMod("e", { shiftKey: true }).defaultPrevented).toBe(true);
+  const locDialog = page.getByRole("dialog", { name: "Recent Locations" });
+  await expect.element(locDialog).toBeVisible();
+  expect(locDialog.element().querySelectorAll("[data-recent-location]").length).toBeGreaterThan(1);
+  expect(pressMod("e", { shiftKey: true }).defaultPrevented).toBe(true);
+  const changedLocDialog = page.getByRole("dialog", { name: "Recently Changed Locations" });
+  await expect.element(changedLocDialog).toBeVisible();
+  expect(
+    changedLocDialog.element().querySelector(`[data-recent-location="${path}:2"]`),
+  ).not.toBeNull();
+  const locInput = changedLocDialog.getByRole("textbox", { name: "Filter recent locations" });
+  await act(() => {
+    locInput
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+  });
+  await editorAt(path, 2);
 });

@@ -2,6 +2,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isRichPreviewOnlyFilePath } from "@t3tools/client-runtime/file-preview";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import {
+  closeWorkbenchTab,
   resolveDiffDestination,
   type DiffDestination,
   type DiffMode,
@@ -29,25 +30,39 @@ import {
   Minimize2Icon,
   Palette,
 } from "lucide-react";
-import { type CSSProperties, Suspense, useEffect, useState } from "react";
+import { type CSSProperties, Suspense, use, useEffect, useEffectEvent, useState } from "react";
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
+import { isContextMenuOpen } from "~/contextMenuFallback";
 import {
   selectThreadGitRepositoryPath,
   selectThreadPinnedReadingChains,
   selectThreadReadingChainReveal,
+  selectWorkspaceRecentFiles,
+  selectWorkspaceRecentLocations,
   useDiffPanelStore,
 } from "~/diffPanelStore";
 import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "~/hooks/useResizableWidth";
+import { isEditableFocused } from "~/lib/editableFocus";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { FILE_PREVIEW_DIALOG_ID } from "~/lib/previewFocus";
+import { isTerminalFocused } from "~/lib/terminalFocus";
+import { isMacPlatform } from "~/lib/utils";
+import { isInsideKeybindingCapture, registerCommands } from "~/shortcuts/dispatcher";
 import { useEnvironmentQuery } from "~/state/query";
+import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { useHideTestFiles } from "./diffs/useHideTestFiles";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
 import { codeThemes, selectCodeTheme, useCodeTheme } from "./workbench/codeThemes";
 import { client, iconClass, Tool, type WorkspaceProps } from "./workbench/common";
 import { Editor } from "./workbench/Editor";
+import type { EditorFindState } from "./workbench/EditorFindBar";
 import { EditorTabs, type WorkbenchTab } from "./workbench/EditorTabs";
 import { FileTree } from "./workbench/FileTree";
-import { QuickSearch } from "./workbench/Lookup";
+import { FindInFiles } from "./workbench/FindInFiles";
 import { MarkdownPreview } from "./workbench/MarkdownPreview";
 import type { ReadingChainOpenTarget } from "./workbench/ReadingChainSidebar";
+import { RecentFilesPopup, type RecentPopupMode } from "./workbench/RecentFilesPopup";
+import { SearchEverywhere, type SearchEverywhereTab } from "./workbench/SearchEverywhere";
 import { WorkbenchDivider } from "./workbench/WorkbenchDivider";
 
 interface Props {
@@ -212,6 +227,62 @@ const treeOptions = {
   edge: "right",
 } as const;
 
+const WORKBENCH_NAV_BLOCKING_LAYERS = [
+  "dialog-popup",
+  "media-dialog-popup",
+  "alert-dialog-popup",
+  "command-dialog-popup",
+  "menu-popup",
+  "select-popup",
+  "popover-popup",
+  "combobox-popup",
+  "autocomplete-popup",
+]
+  .map((slot) => `[data-slot="${slot}"]:is([data-open],[data-ending-style])`)
+  .concat('[data-context-menu="true"]', '[role="alertdialog"]:not([data-closed])', "dialog[open]")
+  .join(",");
+
+const DOUBLE_SHIFT_MAX_MS = 400;
+const MAX_SELECTION_SEED_CHARS = 200;
+
+function selectedWorkbenchText(view: Window): string {
+  const selection = view.getSelection();
+  if (!selection || selection.isCollapsed) return "";
+  const node = selection.anchorNode;
+  const el = node instanceof Element ? node : node?.parentElement;
+  if (!el || !el.closest("[data-diff-workbench]")) return "";
+  const text = selection.toString().trim();
+  if (!text || text.length > MAX_SELECTION_SEED_CHARS || /[\r\n]/.test(text)) return "";
+  return text;
+}
+
+function isFocusedInChatOrSidebar(doc: Document): boolean {
+  const active = doc.activeElement;
+  if (!(active instanceof Element)) return false;
+  return (
+    active.closest(
+      '[data-workspace-area="composer"], [data-workspace-area="conversation"], [data-slot="sidebar"]',
+    ) !== null
+  );
+}
+
+function snippetAroundLine(
+  head: string,
+  line: number,
+): {
+  readonly snippetStart: number;
+  readonly snippet: readonly string[];
+} {
+  const lines = head.split(/\r?\n/);
+  const clamped = Math.max(1, Math.min(line, lines.length));
+  const start = Math.max(1, clamped - 1);
+  const end = Math.min(lines.length, clamped + 1);
+  return {
+    snippetStart: start,
+    snippet: lines.slice(start - 1, end).map((text) => text.slice(0, 240)),
+  };
+}
+
 function isMarkdownFile(path: string) {
   return filePreviewKind({ name: path }) === "markdown";
 }
@@ -298,6 +369,9 @@ function Workbench({
     onNavigateDestination: (next: DiffDestination) => void;
   }) {
   const gt = useGT();
+  const view = useOwnerWindow();
+  const backgroundThread = use(BackgroundThreadContext);
+  const isMac = isMacPlatform(navigator.platform);
   const [, setHideTests] = useHideTestFiles();
   const workspace = { data, environmentId, projectId };
   const changed = new Map(data.changes.map((entry) => [entry.path, entry]));
@@ -306,6 +380,11 @@ function Workbench({
     return makePosition(changed, path, line, column, display);
   }
   const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
+  const workspaceKey = `${environmentId}:${projectId}:${data.active}`;
+  const recentFiles = useDiffPanelStore((state) => selectWorkspaceRecentFiles(state, workspaceKey));
+  const recentLocations = useDiffPanelStore((state) =>
+    selectWorkspaceRecentLocations(state, workspaceKey),
+  );
   const pinnedChains = useDiffPanelStore((state) =>
     selectThreadPinnedReadingChains(state, threadRef),
   );
@@ -339,7 +418,33 @@ function Workbench({
     (folder !== undefined || initialSidebarTab === "chains") && !maximized,
   );
   const [folded, setFolded] = useState(false);
-  const [search, setSearch] = useState<string | null>(null);
+  const [everywhere, setEverywhere] = useState<{
+    readonly tab: SearchEverywhereTab;
+    readonly query: string;
+    readonly session: number;
+  } | null>(null);
+  const [findInFiles, setFindInFiles] = useState<{
+    readonly query: string;
+    readonly session: number;
+  } | null>(null);
+  const [recentPopup, setRecentPopup] = useState<{
+    readonly mode: RecentPopupMode;
+    readonly changedOnly: boolean;
+    readonly session: number;
+  } | null>(null);
+  const [findBarOpen, setFindBarOpen] = useState(false);
+  const [findBarSeq, setFindBarSeq] = useState(0);
+  const [findStepRequest, setFindStepRequest] = useState<{
+    readonly delta: 1 | -1;
+    readonly seq: number;
+  }>({ delta: 1, seq: 0 });
+  const [findBarState, setFindBarState] = useState<EditorFindState>({
+    query: "",
+    caseSensitive: false,
+    wholeWord: false,
+    regex: false,
+    inChanges: false,
+  });
   const [treeReveal, setTreeReveal] = useState<
     { readonly path: string; readonly seq: number } | undefined
   >(undefined);
@@ -376,6 +481,13 @@ function Workbench({
       else setDrawer(true);
     }
     if (next.path) {
+      if (
+        selection &&
+        (selection.path !== next.path || (next.line !== undefined && selection.line !== next.line))
+      ) {
+        setPast((current) => [...current.slice(-99), selection]);
+        setFuture([]);
+      }
       setActive(next);
       setJumpSeq((n) => n + 1);
       setTabs((current) =>
@@ -419,6 +531,27 @@ function Workbench({
     ...selection,
     line: selection.line ?? (selection.mode === "review" ? hunks[0]?.first : undefined) ?? 1,
   };
+  const activePath = active?.path ?? "";
+  const activeLine = active?.line ?? 1;
+  const activeColumn = active?.column ?? 1;
+  const activeHead = activeDoc?.head;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist visited files and code locations into Recent Files / Recent Locations history.
+  useEffect(() => {
+    if (!activePath) return;
+    const store = useDiffPanelStore.getState();
+    store.recordRecentFile(workspaceKey, activePath);
+    if (activeHead !== undefined) {
+      const { snippetStart, snippet } = snippetAroundLine(activeHead, activeLine);
+      store.recordRecentLocation(workspaceKey, {
+        path: activePath,
+        line: activeLine,
+        column: activeColumn,
+        snippetStart,
+        snippet,
+        time: Date.now(),
+      });
+    }
+  }, [workspaceKey, activePath, activeLine, activeColumn, activeHead]);
   const repoRoot =
     workspaceRoot &&
     (data.services.length <= 1 ||
@@ -519,22 +652,255 @@ function Workbench({
         true,
       );
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Intercept workspace shortcuts before the host shell.
-  useEffect(() => {
-    if (!visible) return;
-    function key(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.repeat)
-        return;
-      const letter = event.key.toLowerCase();
-      if (letter !== "b" && letter !== "p") return;
+  function closeWorkbenchPopups() {
+    setEverywhere(null);
+    setFindInFiles(null);
+    setRecentPopup(null);
+  }
+  function openSearchEverywhere(tab: SearchEverywhereTab, initialQuery?: string) {
+    setFindInFiles(null);
+    setRecentPopup(null);
+    const seed = initialQuery !== undefined ? initialQuery : selectedWorkbenchText(view);
+    setEverywhere((current) => ({
+      tab,
+      query: initialQuery !== undefined ? initialQuery : seed || current?.query || "",
+      session: (current?.session ?? 0) + 1,
+    }));
+  }
+  function openFindInFiles(initialQuery?: string) {
+    setEverywhere(null);
+    setRecentPopup(null);
+    const seed = initialQuery !== undefined ? initialQuery : selectedWorkbenchText(view);
+    setFindInFiles((current) => ({
+      query: initialQuery !== undefined ? initialQuery : seed || current?.query || "",
+      session: (current?.session ?? 0) + 1,
+    }));
+  }
+  function openRecentPopup(mode: RecentPopupMode) {
+    setEverywhere(null);
+    setFindInFiles(null);
+    setRecentPopup((current) => {
+      if (current && current.mode === mode) {
+        return { ...current, changedOnly: !current.changedOnly };
+      }
+      return {
+        mode,
+        changedOnly: false,
+        session: (current?.session ?? 0) + 1,
+      };
+    });
+  }
+  function openFindInFile() {
+    if (!active) return;
+    closeWorkbenchPopups();
+    if (active.mode === "preview") {
+      select({
+        ...active,
+        mode: changed.has(active.path) ? "review" : "source",
+      });
+    }
+    const seed = selectedWorkbenchText(view);
+    if (seed) {
+      setFindBarState((current) => ({
+        ...current,
+        query: current.regex ? seed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : seed,
+      }));
+    }
+    setFindBarOpen(true);
+    setFindBarSeq((n) => n + 1);
+  }
+  const hasWorkbenchPopupOpen = everywhere !== null || findInFiles !== null || recentPopup !== null;
+  const onKeyDown = useEffectEvent((event: KeyboardEvent): boolean => {
+    if (!visible || backgroundThread || event.defaultPrevented) return false;
+    if (event.isComposing || event.keyCode === 229) return false;
+    if (isInsideKeybindingCapture(event.target)) return false;
+    const doc = view.document;
+    const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    const letter = event.key.toLowerCase();
+    const inTerminal = isTerminalFocused(doc);
+    const inWebview = doc.activeElement?.tagName.toLowerCase() === "webview";
+    const externalModalOpen =
+      isCommandPaletteOpen(view) ||
+      isContextMenuOpen() ||
+      doc.getElementById(FILE_PREVIEW_DIALOG_ID) !== null ||
+      (!hasWorkbenchPopupOpen && doc.querySelector(WORKBENCH_NAV_BLOCKING_LAYERS) !== null);
+    const inEditable = isEditableFocused(event.target) || isEditableFocused(doc.activeElement);
+    const inOwnFindBar =
+      event.target instanceof Element && event.target.closest("[data-workbench-find-bar]") !== null;
+    const inChat = isFocusedInChatOrSidebar(doc);
+
+    // ⌘← / ⌘→ and IDEA's ⌥⌘← / ⌥⌘→ navigate code history back and forward.
+    if (
+      (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+      !event.shiftKey &&
+      ((mod && !event.altKey) || (mod && event.altKey))
+    ) {
+      if (hasWorkbenchPopupOpen || externalModalOpen || inEditable || inTerminal || inWebview) {
+        return false;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (letter === "b") toggle();
-      else setSearch("");
+      if (!event.repeat) back(event.key === "ArrowRight");
+      return true;
     }
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
-  }, [visible, toggle]);
+
+    if (inTerminal || inWebview || externalModalOpen) return false;
+
+    // ⌘E: Recent Files (pressing again toggles Show changed only).
+    if (mod && !event.shiftKey && !event.altKey && letter === "e") {
+      if (inEditable && !recentPopup && !hasWorkbenchPopupOpen) return false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) openRecentPopup("files");
+      return true;
+    }
+
+    // ⇧⌘E: Recent Locations (only when maximized, not in chat, or already open).
+    if (mod && event.shiftKey && !event.altKey && letter === "e") {
+      if (!recentPopup && ((inEditable && !hasWorkbenchPopupOpen) || (!maximized && inChat))) {
+        return false;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) openRecentPopup("locations");
+      return true;
+    }
+
+    // ⌘⇧F: OpenIDEA Find in Files (global text search with preview).
+    if (mod && event.shiftKey && !event.altKey && letter === "f") {
+      if (inEditable && !hasWorkbenchPopupOpen && !inOwnFindBar && !maximized && inChat) {
+        return false;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) openFindInFiles();
+      return true;
+    }
+
+    // ⌘F: OpenIDEA inline Find in File bar.
+    if (mod && !event.shiftKey && !event.altKey && letter === "f") {
+      if (hasWorkbenchPopupOpen) return false;
+      if (!inOwnFindBar && (inEditable || (!maximized && inChat))) return false;
+      if (!active) return false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) openFindInFile();
+      return true;
+    }
+
+    // ⌘G / ⇧⌘G: next / previous match in the open Find in File bar.
+    if (findBarOpen && mod && !event.altKey && letter === "g" && !hasWorkbenchPopupOpen) {
+      if (!inOwnFindBar && inEditable) return false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setFindStepRequest((current) => ({
+        delta: event.shiftKey ? -1 : 1,
+        seq: current.seq + 1,
+      }));
+      return true;
+    }
+
+    // ⇧⌘O (macOS) / Ctrl+Shift+N (Win/Linux): Go to File in Search Everywhere.
+    if (mod && event.shiftKey && !event.altKey && letter === (isMac ? "o" : "n")) {
+      if (!hasWorkbenchPopupOpen && (inEditable || (!maximized && inChat))) return false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) openSearchEverywhere("files");
+      return true;
+    }
+
+    // ⌥⌘O (macOS) / Ctrl+Alt+Shift+N (Win/Linux): Go to Symbol in Search Everywhere.
+    if (
+      mod &&
+      event.altKey &&
+      (isMac
+        ? !event.shiftKey && (letter === "o" || event.code === "KeyO")
+        : event.shiftKey && (letter === "n" || event.code === "KeyN"))
+    ) {
+      if (!hasWorkbenchPopupOpen && inEditable) return false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) openSearchEverywhere("symbols");
+      return true;
+    }
+
+    // ⌘B (File tree) and ⌘P (legacy Go to File shortcut).
+    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.repeat) {
+      return false;
+    }
+    if (letter !== "b" && letter !== "p") return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (letter === "b") toggle();
+    else openSearchEverywhere("files");
+    return true;
+  });
+  const onDoubleShift = useEffectEvent(() => {
+    if (!visible || backgroundThread) return;
+    const doc = view.document;
+    if (
+      isEditableFocused(doc.activeElement) ||
+      isTerminalFocused(doc) ||
+      doc.activeElement?.tagName.toLowerCase() === "webview" ||
+      isCommandPaletteOpen(view) ||
+      isContextMenuOpen() ||
+      doc.getElementById(FILE_PREVIEW_DIALOG_ID) !== null ||
+      hasWorkbenchPopupOpen ||
+      doc.querySelector(WORKBENCH_NAV_BLOCKING_LAYERS) !== null ||
+      (!maximized && isFocusedInChatOrSidebar(doc))
+    ) {
+      return;
+    }
+    openSearchEverywhere("all");
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Intercept workspace shortcuts (including Double-Shift Search Everywhere) before the host shell.
+  useEffect(() => {
+    if (!visible || backgroundThread) return;
+    let shiftDownClean = false;
+    let lastShiftTapAt = 0;
+    const keyDown = (event: KeyboardEvent): boolean => {
+      if (event.key === "Shift") {
+        if (!event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          shiftDownClean = true;
+        } else {
+          shiftDownClean = false;
+          lastShiftTapAt = 0;
+        }
+        return false;
+      }
+      shiftDownClean = false;
+      lastShiftTapAt = 0;
+      return onKeyDown(event);
+    };
+    const keyUp = (event: KeyboardEvent) => {
+      if (event.key !== "Shift" || !shiftDownClean) {
+        shiftDownClean = false;
+        return;
+      }
+      shiftDownClean = false;
+      const now = performance.now();
+      if (now - lastShiftTapAt <= DOUBLE_SHIFT_MAX_MS) {
+        lastShiftTapAt = 0;
+        onDoubleShift();
+      } else {
+        lastShiftTapAt = now;
+      }
+    };
+    const resetShift = () => {
+      shiftDownClean = false;
+      lastShiftTapAt = 0;
+    };
+    const unregisterShortcuts = registerCommands({}, { view, capture: true, onKeyDown: keyDown });
+    view.addEventListener("keyup", keyUp, true);
+    view.addEventListener("blur", resetShift);
+    view.addEventListener("pointerdown", resetShift, true);
+    return () => {
+      unregisterShortcuts();
+      view.removeEventListener("keyup", keyUp, true);
+      view.removeEventListener("blur", resetShift);
+      view.removeEventListener("pointerdown", resetShift, true);
+    };
+  }, [visible, backgroundThread, view]);
   const sidebar = tree ? (
     <FileTree
       data={data}
@@ -561,7 +927,9 @@ function Workbench({
       onInsert={onInsert}
       onFile={(file) => navigate(position(file))}
       onHide={toggle}
-      onSearch={() => setSearch("")}
+      onSearch={() => openSearchEverywhere("all", "")}
+      onFindInFiles={() => openFindInFiles("")}
+      onRecentFiles={() => openRecentPopup("files")}
       onSwitch={(name) => {
         if (name !== data.active) onSwitch(name);
       }}
@@ -570,10 +938,12 @@ function Workbench({
   return (
     <div
       data-diff-workbench
+      data-diff-workbench-maximized={maximized ? "true" : undefined}
+      tabIndex={-1}
       style={{ [RESIZABLE_WIDTH_PROPERTY]: treeSize.width + "px" } as CSSProperties}
       data-service={data.active}
       data-pr={data.pull?.number}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden outline-none"
     >
       {maximized && tree && (
         <>
@@ -592,12 +962,14 @@ function Workbench({
           <Tool
             icon={ChevronLeft}
             label={gt`Back`}
+            shortcut={isMac ? "⌘←" : "Ctrl+←"}
             disabled={!past.length}
             onClick={() => back()}
           />
           <Tool
             icon={ChevronRight}
             label={gt`Forward`}
+            shortcut={isMac ? "⌘→" : "Ctrl+→"}
             disabled={!future.length}
             onClick={() => back(true)}
           />
@@ -609,14 +981,19 @@ function Workbench({
             changedPaths={changedPaths}
             activePath={path}
             activeLine={active?.line ?? 1}
-            onSelect={(tab) => navigate(tab)}
+            onSelect={(tab) => {
+              if (tab.path !== path) navigate(tab);
+            }}
             onTabsChange={applyTabState}
             onTogglePin={(next) => {
               setTabs([...next.tabs]);
               setPinned(next.pinned);
             }}
             onRevealInTree={selectInFileTree}
-            onSearch={() => setSearch("")}
+            onSearch={() => openSearchEverywhere("all", "")}
+            onFindInFile={openFindInFile}
+            onFindInFiles={() => openFindInFiles("")}
+            onRecentFiles={() => openRecentPopup("files")}
             onInsert={onInsert}
           />
           <Tool
@@ -708,8 +1085,16 @@ function Workbench({
                 doc={activeDoc}
                 mode={active.mode === "preview" ? "source" : active.mode}
                 focus={{ line: active.line, column: active.column, jump: jumpSeq }}
+                findBar={{
+                  open: findBarOpen,
+                  seq: findBarSeq,
+                  stepRequest: findStepRequest,
+                  state: findBarState,
+                  onChange: (patch) => setFindBarState((current) => ({ ...current, ...patch })),
+                  onClose: () => setFindBarOpen(false),
+                }}
                 onInsert={onInsert}
-                onFind={setSearch}
+                onFind={(name) => openFindInFiles(name)}
                 onPick={(hit, from) => {
                   setLastFileTab("files");
                   if (sidebarTab !== "chains") setSidebarTabState("files");
@@ -732,17 +1117,86 @@ function Workbench({
           </div>
         )}
       </section>
-      {search !== null && (
-        <QuickSearch
-          initialQuery={search}
+      {everywhere !== null && (
+        <SearchEverywhere
           {...workspace}
-          onClose={() => setSearch(null)}
+          initialTab={everywhere.tab}
+          initialQuery={everywhere.query}
+          session={everywhere.session}
+          recentFiles={recentFiles}
+          onClose={() => setEverywhere(null)}
+          onOpenFindInFiles={(nextQuery) => openFindInFiles(nextQuery)}
           onPick={(hit) => {
-            setSearch(null);
+            setEverywhere(null);
             setLastFileTab("files");
             if (sidebarTab !== "chains") setSidebarTabState("files");
             navigate(position(hit.path, hit.line, hit.column));
           }}
+        />
+      )}
+      {findInFiles !== null && (
+        <FindInFiles
+          {...workspace}
+          initialQuery={findInFiles.query}
+          currentPath={path}
+          openPaths={tabs.map((tab) => tab.path)}
+          recentFiles={recentFiles}
+          session={findInFiles.session}
+          onClose={() => setFindInFiles(null)}
+          onPick={(hit) => {
+            setLastFileTab("files");
+            if (sidebarTab !== "chains") setSidebarTabState("files");
+            navigate(position(hit.path, hit.line, hit.column));
+          }}
+        />
+      )}
+      {recentPopup !== null && (
+        <RecentFilesPopup
+          mode={recentPopup.mode}
+          changedOnly={recentPopup.changedOnly}
+          session={recentPopup.session}
+          data={data}
+          activePath={path}
+          recentFiles={recentFiles}
+          recentLocations={recentLocations}
+          hasPinnedChains={pinnedChains.items.length > 0}
+          onToggleChangedOnly={() =>
+            setRecentPopup((current) =>
+              current ? { ...current, changedOnly: !current.changedOnly } : null,
+            )
+          }
+          onSwitchMode={(mode) =>
+            setRecentPopup((current) => ({
+              mode,
+              changedOnly: false,
+              session: (current?.session ?? 0) + 1,
+            }))
+          }
+          onOpenFile={(targetPath) => {
+            if (targetPath === path) return;
+            const existing = tabs.find((tab) => tab.path === targetPath);
+            navigate(existing ?? position(targetPath));
+          }}
+          onOpenLocation={(hit) => {
+            navigate(position(hit.path, hit.line, hit.column));
+          }}
+          onRemoveRecentFile={(targetPath) => {
+            useDiffPanelStore.getState().removeRecentFile(workspaceKey, targetPath);
+            if (tabs.some((tab) => tab.path === targetPath)) {
+              applyTabState(closeWorkbenchTab(tabs, pinned, path || null, targetPath));
+            }
+          }}
+          onDismissLocation={(targetPath, line) =>
+            useDiffPanelStore.getState().dismissRecentLocation(workspaceKey, targetPath, line)
+          }
+          onOpenSidebarTab={(nextTab) => {
+            selectSidebarTab(nextTab);
+            if (maximized) setFolded(false);
+            else setDrawer(true);
+          }}
+          onOpenFindInFiles={() => openFindInFiles("")}
+          onOpenSearchEverywhere={(nextTab, nextQuery) => openSearchEverywhere(nextTab, nextQuery)}
+          onClose={() => setRecentPopup(null)}
         />
       )}
     </div>

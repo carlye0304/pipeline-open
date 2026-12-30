@@ -16,20 +16,15 @@ import {
   defaultUsageFilters,
   usageRows,
   type UsageScope,
-  fuzzyFiles,
 } from "@t3tools/client-runtime/state/pipelineReadingPath";
 import type { CodeLocation, Inspection } from "@t3tools/contracts/pipelineReadingPath";
 import { useGT } from "gt-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEnvironmentQuery } from "~/state/query";
 import { cn } from "~/lib/utils";
-import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Input } from "../ui/input";
 import { client, FileIcon, Tool, type WorkspaceProps } from "./common";
 
 type Actions = { onClose: () => void; onPick: (location: CodeLocation) => void };
-const chip =
-  "h-6 rounded px-2 text-2xs text-muted-foreground hover:bg-muted aria-pressed:bg-foreground/10 aria-pressed:text-foreground";
 
 function useListNavigation(count: number, activate: (index: number) => void, onClose: () => void) {
   const [selected, setSelected] = useState(0);
@@ -62,153 +57,6 @@ function useListNavigation(count: number, activate: (index: number) => void, onC
     return () => window.removeEventListener("keydown", key, true);
   }, [index, count, onClose, activate]);
   return { index, setSelected, list };
-}
-
-function Results({
-  items,
-  query,
-  onPick,
-  onClose,
-}: Actions & { items: readonly CodeLocation[]; query: string }) {
-  const gt = useGT();
-  const { index, setSelected, list } = useListNavigation(
-    items.length,
-    (i) => onPick(items[i]!),
-    onClose,
-  );
-  if (!items.length)
-    return <div className="p-5 text-center text-xs text-muted-foreground">{gt`No results`}</div>;
-  return (
-    <div role="listbox" ref={list} className="max-h-[min(42vh,320px)] overflow-auto p-1">
-      {items.map((item, i) => {
-        const name = item.path.split("/").at(-1)!;
-        const at = item.snippet.toLowerCase().indexOf(query.toLowerCase());
-        return (
-          <button
-            key={item.path + ":" + item.line + ":" + item.column}
-            type="button"
-            role="option"
-            aria-selected={index === i}
-            data-result-path={item.path}
-            onClick={() => onPick(item)}
-            onPointerMove={() => setSelected(i)}
-            className="flex h-[25px] w-full items-center gap-1.5 rounded px-1.5 text-left font-mono text-2xs aria-selected:bg-primary/10"
-          >
-            <FileIcon path={item.path} />
-            <span dir="auto" className="max-w-[42%] shrink-0 truncate">
-              {name}
-            </span>
-            {item.snippet && <span className="text-muted-foreground">{item.line}</span>}
-            <span className="min-w-0 truncate text-muted-foreground" dir="ltr">
-              {!item.snippet ? (
-                item.path.slice(0, -name.length)
-              ) : at < 0 ? (
-                item.snippet
-              ) : (
-                <>
-                  {item.snippet.slice(0, at)}
-                  <mark className="rounded-sm bg-warning/25 text-foreground">
-                    {item.snippet.slice(at, at + query.length)}
-                  </mark>
-                  {item.snippet.slice(at + query.length)}
-                </>
-              )}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-export function QuickSearch({
-  data,
-  projectId,
-  environmentId,
-  initialQuery,
-  ...actions
-}: WorkspaceProps & Actions & { initialQuery: string }) {
-  const gt = useGT();
-  const [symbols, setSymbols] = useState(Boolean(initialQuery));
-  const [changed, setChanged] = useState(false);
-  const [query, setQuery] = useState(initialQuery);
-  const [text, setText] = useState(initialQuery);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce remote full-text queries.
-  useEffect(() => {
-    const timer = window.setTimeout(() => setText(query.trim()), 150);
-    return () => window.clearTimeout(timer);
-  }, [query]);
-  const result = useEnvironmentQuery(
-    symbols && text
-      ? client.search({
-          environmentId,
-          input: { projectId, snapshot: data.snapshot, query: text, changed },
-        })
-      : null,
-  );
-  const trimmed = query.trim();
-  const searching = symbols && Boolean(trimmed) && (trimmed !== text || result.isPending);
-  const paths = changed ? data.changes.map((change) => change.path) : data.files;
-  const files = fuzzyFiles(paths, trimmed).map((path) => ({
-    path,
-    line: 1,
-    column: 1,
-    imported: false,
-    snippet: "",
-  }));
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) actions.onClose();
-      }}
-    >
-      <DialogPopup>
-        <div className="p-2" data-quick-search>
-          <div className="flex items-center gap-1 pb-2">
-            <DialogTitle className="sr-only">{gt`Find file or symbol`}</DialogTitle>
-            <button
-              type="button"
-              className={chip}
-              aria-pressed={!symbols}
-              onClick={() => setSymbols(false)}
-            >{gt`Files`}</button>
-            <button
-              type="button"
-              className={chip}
-              aria-pressed={symbols}
-              onClick={() => setSymbols(true)}
-            >{gt`Symbols / text`}</button>
-            <button
-              type="button"
-              className={cn(chip, "ml-auto mr-7")}
-              aria-pressed={changed}
-              onClick={() => setChanged(!changed)}
-            >{gt`Changes only`}</button>
-          </div>
-          <Input
-            autoFocus
-            value={query}
-            maxLength={180}
-            placeholder={gt`Find file or symbol`}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {symbols && (searching || result.error) ? (
-            <div className="p-3 text-xs text-muted-foreground">
-              {result.error ?? gt`Searching…`}
-            </div>
-          ) : (
-            <Results
-              key={JSON.stringify([query, symbols, changed])}
-              items={symbols ? (result.data ?? []) : files}
-              query={query}
-              {...actions}
-            />
-          )}
-        </div>
-      </DialogPopup>
-    </Dialog>
-  );
 }
 
 function AccessIcon({ write = false }: { write?: boolean }) {

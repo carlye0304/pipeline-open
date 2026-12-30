@@ -1,10 +1,16 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EMPTY_PINNED_READING_CHAINS,
+  dismissRecentWorkbenchLocation,
   pinReadingChain,
+  pushSearchQueryHistory,
+  recordRecentWorkbenchFile,
+  recordRecentWorkbenchLocation,
+  removeRecentWorkbenchFile,
   selectPinnedReadingChain,
   unpinReadingChain,
   type PinnedReadingChainState,
+  type RecentWorkbenchLocation,
 } from "@t3tools/client-runtime/state/pipelineReadingPath";
 import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -32,7 +38,12 @@ export interface ReadingChainRevealRequest {
 }
 
 const branch: DiffPanelSelection = { kind: "branch", baseRef: null };
+const EMPTY_RECENT_FILES: readonly string[] = [];
+const EMPTY_RECENT_LOCATIONS: readonly RecentWorkbenchLocation[] = [];
+const EMPTY_SEARCH_HISTORY: readonly string[] = [];
 let nextReadingChainRevealSeq = 0;
+
+export type WorkbenchSearchHistoryKind = "findInFile" | "findInFiles" | "everywhere" | "fileMasks";
 
 interface DiffPanelStoreState {
   byThreadKey: Record<string, DiffPanelSelection>;
@@ -40,6 +51,9 @@ interface DiffPanelStoreState {
   gitRepositoryPathByThreadKey: Record<string, string>;
   pinnedReadingChainsByThreadKey: Record<string, PinnedReadingChainState>;
   readingChainRevealByThreadKey: Record<string, ReadingChainRevealRequest>;
+  recentFilesByWorkspaceKey: Record<string, readonly string[]>;
+  recentLocationsByWorkspaceKey: Record<string, readonly RecentWorkbenchLocation[]>;
+  searchHistoryByKind: Partial<Record<WorkbenchSearchHistoryKind, readonly string[]>>;
   selectGitScope: (ref: ScopedThreadRef, scope: "branch") => void;
   /** Records the checkout the commit came from; null is the thread's folder. */
   selectCommit: (ref: ScopedThreadRef, sha: string, repositoryPath: string | null) => void;
@@ -52,6 +66,11 @@ interface DiffPanelStoreState {
   unpinReadingChain: (ref: ScopedThreadRef, chainId: string) => void;
   clearPinnedReadingChains: (ref: ScopedThreadRef) => void;
   dismissReadingChainReveal: (ref: ScopedThreadRef) => void;
+  recordRecentFile: (workspaceKey: string, path: string) => void;
+  removeRecentFile: (workspaceKey: string, path: string) => void;
+  recordRecentLocation: (workspaceKey: string, location: RecentWorkbenchLocation) => void;
+  dismissRecentLocation: (workspaceKey: string, path: string, line: number) => void;
+  rememberSearchQuery: (kind: WorkbenchSearchHistoryKind, query: string) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
 
@@ -91,6 +110,9 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       gitRepositoryPathByThreadKey: {},
       pinnedReadingChainsByThreadKey: {},
       readingChainRevealByThreadKey: {},
+      recentFilesByWorkspaceKey: {},
+      recentLocationsByWorkspaceKey: {},
+      searchHistoryByKind: {},
       selectGitScope: (ref, kind) =>
         set((state) => {
           const key = scopedThreadKey(ref);
@@ -209,6 +231,55 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           const { [threadKey]: _removed, ...rest } = revealMap;
           return { readingChainRevealByThreadKey: rest };
         }),
+      recordRecentFile: (workspaceKey, path) =>
+        set((state) => {
+          const map = state.recentFilesByWorkspaceKey ?? {};
+          const current = map[workspaceKey] ?? EMPTY_RECENT_FILES;
+          const next = recordRecentWorkbenchFile(current, path);
+          if (next === current) return state;
+          return {
+            recentFilesByWorkspaceKey: { ...map, [workspaceKey]: next },
+          };
+        }),
+      removeRecentFile: (workspaceKey, path) =>
+        set((state) => {
+          const map = state.recentFilesByWorkspaceKey ?? {};
+          const current = map[workspaceKey] ?? EMPTY_RECENT_FILES;
+          const next = removeRecentWorkbenchFile(current, path);
+          if (next === current) return state;
+          return {
+            recentFilesByWorkspaceKey: { ...map, [workspaceKey]: next },
+          };
+        }),
+      recordRecentLocation: (workspaceKey, location) =>
+        set((state) => {
+          const map = state.recentLocationsByWorkspaceKey ?? {};
+          const current = map[workspaceKey] ?? EMPTY_RECENT_LOCATIONS;
+          const next = recordRecentWorkbenchLocation(current, location);
+          return {
+            recentLocationsByWorkspaceKey: { ...map, [workspaceKey]: next },
+          };
+        }),
+      dismissRecentLocation: (workspaceKey, path, line) =>
+        set((state) => {
+          const map = state.recentLocationsByWorkspaceKey ?? {};
+          const current = map[workspaceKey] ?? EMPTY_RECENT_LOCATIONS;
+          const next = dismissRecentWorkbenchLocation(current, path, line);
+          if (next.length === current.length) return state;
+          return {
+            recentLocationsByWorkspaceKey: { ...map, [workspaceKey]: next },
+          };
+        }),
+      rememberSearchQuery: (kind, query) =>
+        set((state) => {
+          const map = state.searchHistoryByKind ?? {};
+          const current = map[kind] ?? EMPTY_SEARCH_HISTORY;
+          const next = pushSearchQueryHistory(current, query);
+          if (next === current) return state;
+          return {
+            searchHistoryByKind: { ...map, [kind]: next },
+          };
+        }),
       removeThread: (ref) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
@@ -241,7 +312,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
     }),
     {
       name: "t3code:diff-panel-state:v1",
-      version: 2,
+      version: 3,
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
@@ -250,6 +321,8 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         branchBaseRefByThreadKey: state.branchBaseRefByThreadKey,
         gitRepositoryPathByThreadKey: state.gitRepositoryPathByThreadKey,
         pinnedReadingChainsByThreadKey: state.pinnedReadingChainsByThreadKey,
+        recentFilesByWorkspaceKey: state.recentFilesByWorkspaceKey,
+        searchHistoryByKind: state.searchHistoryByKind,
       }),
     },
   ),
@@ -293,4 +366,25 @@ export function selectThreadReadingChainReveal(
 ): ReadingChainRevealRequest | null {
   if (!ref) return null;
   return state.readingChainRevealByThreadKey?.[scopedThreadKey(ref)] ?? null;
+}
+
+export function selectWorkspaceRecentFiles(
+  state: Pick<DiffPanelStoreState, "recentFilesByWorkspaceKey">,
+  workspaceKey: string,
+): readonly string[] {
+  return state.recentFilesByWorkspaceKey?.[workspaceKey] ?? EMPTY_RECENT_FILES;
+}
+
+export function selectWorkspaceRecentLocations(
+  state: Pick<DiffPanelStoreState, "recentLocationsByWorkspaceKey">,
+  workspaceKey: string,
+): readonly RecentWorkbenchLocation[] {
+  return state.recentLocationsByWorkspaceKey?.[workspaceKey] ?? EMPTY_RECENT_LOCATIONS;
+}
+
+export function selectWorkbenchSearchHistory(
+  state: Pick<DiffPanelStoreState, "searchHistoryByKind">,
+  kind: WorkbenchSearchHistoryKind,
+): readonly string[] {
+  return state.searchHistoryByKind?.[kind] ?? EMPTY_SEARCH_HISTORY;
 }

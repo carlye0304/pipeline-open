@@ -321,7 +321,7 @@ function subsequenceScore(text: string, needleCodes: Uint16Array, needleLen: num
   return score;
 }
 
-export function fuzzyFiles(paths: readonly string[], query: string) {
+function fuzzyFiles(paths: readonly string[], query: string) {
   const needle = query.toLowerCase();
   if (!needle) return paths.slice(0, 100);
   const prepared = preparePaths(paths);
@@ -941,4 +941,360 @@ export function findReadingChainStepMatch(
   if (!best) return null;
   const { sliceIndex, stepKey, ancestorKeys } = best;
   return { sliceIndex, stepKey, ancestorKeys };
+}
+
+export interface ParsedLocationQuery {
+  readonly text: string;
+  readonly line: number | null;
+  readonly column: number | null;
+}
+
+/** Parses IDEA-style `file.ts:42`, `file.ts:42:5`, `file.ts#L42`, or `file.ts on line 42`. */
+export function parseLocationQuery(raw: string): ParsedLocationQuery {
+  const trimmed = raw.trim();
+  if (!trimmed) return { text: "", line: null, column: null };
+  const colon = /^(.*?):(\d+)(?::(\d+))?$/.exec(trimmed);
+  if (colon && colon[1]!.trim()) {
+    const line = Number.parseInt(colon[2]!, 10);
+    const column = colon[3] ? Number.parseInt(colon[3], 10) : null;
+    if (line > 0)
+      return { text: colon[1]!.trim(), line, column: column && column > 0 ? column : null };
+  }
+  const hash = /^(.*?)#L(\d+)(?:C(\d+))?$/i.exec(trimmed);
+  if (hash && hash[1]!.trim()) {
+    const line = Number.parseInt(hash[2]!, 10);
+    const column = hash[3] ? Number.parseInt(hash[3], 10) : null;
+    if (line > 0)
+      return { text: hash[1]!.trim(), line, column: column && column > 0 ? column : null };
+  }
+  const phrase = /^(.*?)\s+on\s+line\s+(\d+)$/i.exec(trimmed);
+  if (phrase && phrase[1]!.trim()) {
+    const line = Number.parseInt(phrase[2]!, 10);
+    if (line > 0) return { text: phrase[1]!.trim(), line, column: null };
+  }
+  return { text: trimmed, line: null, column: null };
+}
+
+export interface FuzzyTextMatch {
+  readonly score: number;
+  readonly indices: readonly number[];
+}
+
+function isMatchWordBoundary(text: string, index: number): boolean {
+  if (index === 0) return true;
+  const prev = text.charCodeAt(index - 1);
+  const curr = text.charCodeAt(index);
+  if (prev === 95 || prev === 45 || prev === 46 || prev === 47 || prev === 36 || prev === 32) {
+    return true;
+  }
+  return prev >= 97 && prev <= 122 && curr >= 65 && curr <= 90;
+}
+
+export function fuzzyMatchText(
+  text: string,
+  query: string,
+  options?: { readonly wordAligned?: boolean },
+): FuzzyTextMatch | null {
+  const q = query.trim();
+  if (!q) return { score: 0, indices: [] };
+  const lowerText = text.toLowerCase();
+  const lowerQuery = q.toLowerCase();
+  const exactSub = lowerText.indexOf(lowerQuery);
+  if (exactSub >= 0) {
+    const indices = Array.from({ length: lowerQuery.length }, (_, i) => exactSub + i);
+    const base =
+      exactSub === 0
+        ? text.startsWith(q)
+          ? 900
+          : 800
+        : isMatchWordBoundary(text, exactSub)
+          ? 600
+          : 420;
+    return { score: base - exactSub * 2 - text.length * 0.25, indices };
+  }
+  const indices: number[] = [];
+  let pos = 0;
+  let score = 0;
+  let prev = -1;
+  for (let i = 0; i < lowerQuery.length; i++) {
+    const ch = lowerQuery[i]!;
+    let found = -1;
+    for (let j = pos; j < lowerText.length; j++) {
+      if (lowerText[j] !== ch) continue;
+      const contiguous = j === prev + 1;
+      const boundary = isMatchWordBoundary(text, j);
+      if (options?.wordAligned && !contiguous && !boundary) continue;
+      if (found < 0 || boundary) {
+        found = j;
+        if (boundary) break;
+      }
+    }
+    if (found < 0) return null;
+    indices.push(found);
+    if (found === prev + 1) score += 20;
+    else if (isMatchWordBoundary(text, found)) score += 16;
+    else score += 4;
+    if (text[found] === q[i]) score += 2;
+    prev = found;
+    pos = found + 1;
+  }
+  return { score: score - text.length * 0.2, indices };
+}
+
+export interface FuzzyFileMatch {
+  readonly path: string;
+  readonly name: string;
+  readonly dir: string;
+  readonly nameIndices: readonly number[];
+}
+
+export function fuzzyFileMatches(
+  paths: readonly string[],
+  query: string,
+  limit = 100,
+): readonly FuzzyFileMatch[] {
+  const hits = fuzzyFiles(paths, query).slice(0, limit);
+  const trimmed = query.trim();
+  return hits.map((path) => {
+    const slash = path.lastIndexOf("/");
+    const name = slash < 0 ? path : path.slice(slash + 1);
+    const dir = slash < 0 ? "" : path.slice(0, slash);
+    const nameIndices = trimmed ? (fuzzyMatchText(name, trimmed)?.indices ?? []) : [];
+    return { path, name, dir, nameIndices };
+  });
+}
+
+export interface DocumentFindOptions {
+  readonly query: string;
+  readonly caseSensitive: boolean;
+  readonly wholeWord: boolean;
+  readonly regex: boolean;
+  readonly changedLines?: ReadonlySet<number> | null;
+}
+
+export interface DocumentMatch {
+  readonly line: number;
+  readonly from: number;
+  readonly to: number;
+}
+
+export interface DocumentFindResult {
+  readonly matches: readonly DocumentMatch[];
+  readonly error: string | null;
+  readonly capped: boolean;
+}
+
+const DOC_FIND_WORD_CHAR = /[\p{L}\d_$]/u;
+const DOC_FIND_MAX_MATCHES = 5000;
+const DOC_FIND_ESCAPE = /[.*+?^${}()|[\]\\]/g;
+
+export function validateFindRegex(pattern: string): string | null {
+  if (!pattern) return null;
+  try {
+    void new RegExp(pattern);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+export function findInDocumentMatches(
+  lines: readonly string[],
+  options: DocumentFindOptions,
+): DocumentFindResult {
+  const { query, caseSensitive, wholeWord, regex, changedLines } = options;
+  if (!query) return { matches: [], error: null, capped: false };
+  let pattern: RegExp;
+  try {
+    const source = regex
+      ? wholeWord
+        ? `\\b(?:${query})\\b`
+        : query
+      : query.replace(DOC_FIND_ESCAPE, "\\$&");
+    pattern = new RegExp(source, caseSensitive ? "g" : "ig");
+  } catch (error) {
+    return {
+      matches: [],
+      error: error instanceof Error ? error.message : String(error),
+      capped: false,
+    };
+  }
+  const matches: DocumentMatch[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    if (changedLines && !changedLines.has(lineNo)) continue;
+    const text = lines[i]!;
+    pattern.lastIndex = 0;
+    let m = pattern.exec(text);
+    while (m) {
+      const value = m[0]!;
+      if (value.length === 0) {
+        pattern.lastIndex = m.index + 1;
+        if (pattern.lastIndex > text.length) break;
+        m = pattern.exec(text);
+        continue;
+      }
+      const from = m.index;
+      const to = from + value.length;
+      const blocked =
+        wholeWord &&
+        !regex &&
+        ((from > 0 && DOC_FIND_WORD_CHAR.test(text[from - 1]!)) ||
+          (to < text.length && DOC_FIND_WORD_CHAR.test(text[to]!)));
+      if (!blocked) {
+        matches.push({ line: lineNo, from, to });
+        if (matches.length >= DOC_FIND_MAX_MATCHES) {
+          return { matches, error: null, capped: true };
+        }
+      }
+      m = pattern.exec(text);
+    }
+  }
+  return { matches, error: null, capped: false };
+}
+
+/** Returns minimal distinguishing parent directories for paths that share a basename. */
+export function disambiguateFilePaths(paths: readonly string[]): ReadonlyMap<string, string> {
+  const byName = new Map<string, Set<string>>();
+  for (const path of paths) {
+    const slash = path.lastIndexOf("/");
+    const name = slash < 0 ? path : path.slice(slash + 1);
+    let group = byName.get(name);
+    if (!group) {
+      group = new Set();
+      byName.set(name, group);
+    }
+    group.add(path);
+  }
+  const result = new Map<string, string>();
+  for (const [name, group] of byName) {
+    if (group.size <= 1) continue;
+    const labels = computeDisambiguatedLabels(group);
+    for (const [path, label] of labels) {
+      const dir = label.endsWith("/" + name) ? label.slice(0, -(name.length + 1)) : "";
+      if (dir) result.set(path, dir);
+    }
+  }
+  return result;
+}
+
+export function sharedFileNames(paths: readonly string[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const path of paths) {
+    const slash = path.lastIndexOf("/");
+    const name = slash < 0 ? path : path.slice(slash + 1);
+    if (seen.has(name)) shared.add(name);
+    else seen.add(name);
+  }
+  return shared;
+}
+
+export function collectProjectFileMasks(paths: readonly string[], limit = 8): readonly string[] {
+  const counts = new Map<string, number>();
+  for (const path of paths) {
+    const slash = path.lastIndexOf("/");
+    const name = slash < 0 ? path : path.slice(slash + 1);
+    const dot = name.lastIndexOf(".");
+    if (dot <= 0 || dot >= name.length - 1) continue;
+    const ext = name.slice(dot + 1).toLowerCase();
+    if (ext.length > 10) continue;
+    counts.set(ext, (counts.get(ext) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([ext]) => `*.${ext}`);
+}
+
+export function recordRecentWorkbenchFile(
+  list: readonly string[],
+  path: string,
+  limit = 50,
+): readonly string[] {
+  if (!path) return list;
+  if (list[0] === path) return list;
+  return [path, ...list.filter((item) => item !== path)].slice(0, limit);
+}
+
+export function removeRecentWorkbenchFile(
+  list: readonly string[],
+  path: string,
+): readonly string[] {
+  if (!list.includes(path)) return list;
+  return list.filter((item) => item !== path);
+}
+
+/**
+ * IDEA preselects the previous file so ⌘E + Enter toggles between the last two files.
+ * While filtering, rows stay in recency order and the best filename match is selected.
+ */
+export function initialRecentFileIndex(
+  items: readonly { readonly path: string; readonly name: string }[],
+  activePath: string | null,
+  query: string,
+): number {
+  if (items.length === 0) return -1;
+  const trimmed = query.trim();
+  if (!trimmed) return items.length > 1 && items[0]!.path === activePath ? 1 : 0;
+  let best = 0;
+  let bestScore = -Infinity;
+  for (let i = 0; i < items.length; i++) {
+    const score = fuzzyMatchText(items[i]!.name, trimmed)?.score ?? -Infinity;
+    if (score > bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  }
+  return best;
+}
+
+export interface RecentWorkbenchLocation {
+  readonly path: string;
+  readonly line: number;
+  readonly column: number;
+  readonly snippetStart: number;
+  readonly snippet: readonly string[];
+  readonly time: number;
+}
+
+export function recordRecentWorkbenchLocation(
+  list: readonly RecentWorkbenchLocation[],
+  entry: RecentWorkbenchLocation,
+  limit = 40,
+): readonly RecentWorkbenchLocation[] {
+  const filtered = list.filter(
+    (item) => !(item.path === entry.path && Math.abs(item.line - entry.line) <= 2),
+  );
+  return [entry, ...filtered].slice(0, limit);
+}
+
+export function dismissRecentWorkbenchLocation(
+  list: readonly RecentWorkbenchLocation[],
+  path: string,
+  line: number,
+): readonly RecentWorkbenchLocation[] {
+  return list.filter((item) => !(item.path === path && item.line === line));
+}
+
+export function dedentSnippetLines(lines: readonly string[]): readonly string[] {
+  let min = Infinity;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent < min) min = indent;
+  }
+  if (!Number.isFinite(min) || min === 0) return lines;
+  return lines.map((line) => line.slice(Math.min(min, line.length - line.trimStart().length)));
+}
+
+export function pushSearchQueryHistory(
+  list: readonly string[],
+  query: string,
+  limit = 20,
+): readonly string[] {
+  const trimmed = query.trim();
+  if (!trimmed) return list;
+  if (list[0] === trimmed) return list;
+  return [trimmed, ...list.filter((item) => item !== trimmed)].slice(0, limit);
 }

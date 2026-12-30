@@ -1,8 +1,10 @@
 import { getFiletypeFromFileName, type ThemedToken } from "@pierre/diffs";
 import {
+  findInDocumentMatches,
   foldRanges,
   workbenchRows,
   type DiffMode,
+  type DocumentMatch,
 } from "@t3tools/client-runtime/state/pipelineReadingPath";
 import type {
   CodeLocation,
@@ -20,6 +22,7 @@ import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { useEnvironmentQuery } from "~/state/query";
 import { cn } from "~/lib/utils";
 import { client, type WorkspaceProps } from "./common";
+import { EditorFindBar, type EditorFindState } from "./EditorFindBar";
 import { Usages } from "./Lookup";
 
 type Row = ReturnType<typeof workbenchRows>[number];
@@ -35,6 +38,14 @@ interface Props extends WorkspaceProps {
   doc: WorkbenchDocument;
   mode: Exclude<DiffMode, "preview">;
   focus: { line: number; column: number; jump?: number };
+  findBar: {
+    readonly open: boolean;
+    readonly seq: number;
+    readonly stepRequest: { readonly delta: 1 | -1; readonly seq: number };
+    readonly state: EditorFindState;
+    readonly onChange: (patch: Partial<EditorFindState>) => void;
+    readonly onClose: () => void;
+  };
   onPick: (location: CodeLocation, from: { line: number; column: number }) => void;
   onFind: (name: string) => void;
   onInsert: ((text: string) => boolean) | undefined;
@@ -157,29 +168,37 @@ function Tokens({
   tokens,
   activeColumn,
   row,
+  findMatches,
+  activeMatch,
   inspect,
   leave,
 }: {
   tokens: readonly ThemedToken[] | undefined;
   row: Row;
   activeColumn: number | undefined;
+  findMatches: readonly DocumentMatch[] | undefined;
+  activeMatch: DocumentMatch | undefined;
   inspect: (op: Request["operation"], col: number, rect: DOMRect) => void;
   leave: () => void;
 }) {
   const ranges = hunkRangesForLine(row.hunk, row.old, row.line);
   let start = 0;
   const parts: React.ReactNode[] = [];
-  for (const token of tokens?.length ? tokens : [{ content: row.text, color: undefined }]) {
-    for (const match of token.content.matchAll(/[\p{L}_$][\p{L}\d_$]*|[^\p{L}_$]+/gu)) {
-      const word = match[0],
-        column = start + 1;
-      const changed = ranges?.some((item) => item.from < start + word.length && item.to > start);
-      const symbol = !row.old && /^[\p{L}_$]/u.test(word);
+
+  function pushFindSliced(
+    text: string,
+    offset: number,
+    color: string | undefined,
+    symbol: boolean,
+    column: number,
+    changed: boolean | undefined,
+  ) {
+    if (!findMatches?.length) {
       parts.push(
         <span
-          key={start}
-          style={{ color: token.color }}
-          data-symbol={symbol ? word : undefined}
+          key={offset}
+          style={{ color }}
+          data-symbol={symbol ? text : undefined}
           data-column={symbol ? column : undefined}
           className={cn(
             symbol &&
@@ -203,9 +222,70 @@ function Tokens({
               : undefined
           }
         >
-          {word}
+          {text}
         </span>,
       );
+      return;
+    }
+    const end = offset + text.length;
+    const cuts = new Set<number>([offset, end]);
+    for (const m of findMatches) {
+      if (m.to <= offset || m.from >= end) continue;
+      cuts.add(Math.max(offset, m.from));
+      cuts.add(Math.min(end, m.to));
+    }
+    const points = [...cuts].toSorted((a, b) => a - b);
+    for (let i = 0; i < points.length - 1; i++) {
+      const s = points[i]!;
+      const e = points[i + 1]!;
+      const hit = findMatches.find((m) => m.from <= s && m.to >= e);
+      const isCurrentHit = hit !== undefined && hit === activeMatch;
+      parts.push(
+        <span
+          key={s}
+          style={hit ? undefined : { color }}
+          data-symbol={symbol && s === offset ? text : undefined}
+          data-column={symbol && s === offset ? column : undefined}
+          data-find-match={hit ? (isCurrentHit ? "active" : "true") : undefined}
+          className={cn(
+            symbol &&
+              activeColumn === column &&
+              "rounded-identifier bg-primary/20 ring-1 ring-primary/40",
+            isCurrentHit
+              ? "rounded-xs bg-primary/35 text-foreground ring-1 ring-primary/70"
+              : hit
+                ? "rounded-xs bg-warning/35 text-foreground"
+                : changed && activeColumn !== column && (row.old ? "bg-error/20" : "bg-success/20"),
+            symbol && "cursor-pointer hover:underline hover:underline-offset-2",
+          )}
+          onPointerEnter={
+            symbol
+              ? (event) => inspect("hover", column, event.currentTarget.getBoundingClientRect())
+              : undefined
+          }
+          onPointerLeave={symbol ? leave : undefined}
+          onClick={
+            symbol
+              ? (event) => {
+                  if (!window.getSelection()?.toString())
+                    inspect("definition", column, event.currentTarget.getBoundingClientRect());
+                }
+              : undefined
+          }
+        >
+          {text.slice(s - offset, e - offset)}
+        </span>,
+      );
+    }
+  }
+
+  for (const token of tokens?.length ? tokens : [{ content: row.text, color: undefined }]) {
+    for (const match of token.content.matchAll(/[\p{L}_$][\p{L}\d_$]*|[^\p{L}_$]+/gu)) {
+      const word = match[0],
+        column = start + 1;
+      const changed = ranges?.some((item) => item.from < start + word.length && item.to > start);
+      const symbol = !row.old && /^[\p{L}_$]/u.test(word);
+      pushFindSliced(word, start, token.color, symbol, column, changed);
       start += word.length;
     }
   }
@@ -281,6 +361,7 @@ export function Editor({
   doc,
   mode,
   focus,
+  findBar,
   onPick,
   onInsert,
   onFind,
@@ -323,9 +404,14 @@ export function Editor({
   const [peek, setPeek] = useState<number | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState(() => estimatedScrollTop(focus.line));
+  const [findIndex, setFindIndex] = useState(0);
+  const [findScrollSeq, setFindScrollSeq] = useState(0);
+  const [lastFindQueryKey, setLastFindQueryKey] = useState("");
+  const [lastFindStepSeq, setLastFindStepSeq] = useState(findBar.stepRequest.seq);
   const focusKey = `${focus.line}:${focus.column}:${focus.jump ?? 0}`;
   const [lastFocusKey, setLastFocusKey] = useState(focusKey);
   const lastScrolledFocusKey = useRef<string | null>(null);
+  const lastScrolledFindSeq = useRef(0);
   const headTokens = tokenizeLines(
     highlighter,
     `${theme}\0${lang}\0head\0${path}`,
@@ -344,6 +430,90 @@ export function Editor({
   const gutter = { gridTemplateColumns: "20px " + digits + "ch 16px 6px" };
   const folds = foldRanges(lines);
   const rows = workbenchRows(doc, mode);
+  const changedLineSet =
+    findBar.open && findBar.state.inChanges && doc.hunks.length > 0
+      ? (() => {
+          const set = new Set<number>();
+          for (const hunk of doc.hunks) {
+            for (let i = 0; i < Math.max(1, hunk.added); i++) {
+              set.add(Math.min(hunk.first + i, lines.length));
+            }
+          }
+          return set;
+        })()
+      : null;
+  const findResult = findBar.open
+    ? findInDocumentMatches(lines, {
+        query: findBar.state.query,
+        caseSensitive: findBar.state.caseSensitive,
+        wholeWord: findBar.state.wholeWord,
+        regex: findBar.state.regex,
+        changedLines: changedLineSet,
+      })
+    : { matches: [] as readonly DocumentMatch[], error: null, capped: false };
+  const findQueryKey = findBar.open
+    ? JSON.stringify([
+        path,
+        findBar.state.query,
+        findBar.state.caseSensitive,
+        findBar.state.wholeWord,
+        findBar.state.regex,
+        findBar.state.inChanges,
+      ])
+    : "";
+  if (findQueryKey !== lastFindQueryKey) {
+    setLastFindQueryKey(findQueryKey);
+    if (findResult.matches.length > 0) {
+      const nearest = findResult.matches.findIndex((m) => m.line >= pointer.line);
+      const nextIdx = nearest >= 0 ? nearest : 0;
+      setFindIndex(nextIdx);
+      setFindScrollSeq((n) => n + 1);
+      const hitLine = findResult.matches[nextIdx]!.line;
+      if (folded.size) {
+        setFolded(
+          new Set([...folded].filter((n) => n >= hitLine || (folds.get(n) ?? 0) <= hitLine)),
+        );
+      }
+    } else {
+      setFindIndex(0);
+    }
+  }
+  const activeFindIndex =
+    findResult.matches.length > 0
+      ? ((findIndex % findResult.matches.length) + findResult.matches.length) %
+        findResult.matches.length
+      : -1;
+  const activeFindMatch = activeFindIndex >= 0 ? findResult.matches[activeFindIndex] : undefined;
+  if (findBar.stepRequest.seq !== lastFindStepSeq) {
+    setLastFindStepSeq(findBar.stepRequest.seq);
+    if (findBar.open && findResult.matches.length > 0) {
+      const count = findResult.matches.length;
+      const nextIdx =
+        ((((activeFindIndex < 0 ? 0 : activeFindIndex) + findBar.stepRequest.delta) % count) +
+          count) %
+        count;
+      setFindIndex(nextIdx);
+      setFindScrollSeq((n) => n + 1);
+      const hit = findResult.matches[nextIdx]!;
+      setPointer({ line: hit.line, column: hit.from + 1 });
+      if (folded.size) {
+        setFolded(
+          new Set([...folded].filter((n) => n >= hit.line || (folds.get(n) ?? 0) <= hit.line)),
+        );
+      }
+    }
+  }
+  const matchesByLine = new Map<number, DocumentMatch[]>();
+  if (findBar.open && findResult.matches.length > 0) {
+    for (const match of findResult.matches) {
+      let bucket = matchesByLine.get(match.line);
+      if (!bucket) {
+        bucket = [];
+        matchesByLine.set(match.line, bucket);
+      }
+      bucket.push(match);
+    }
+  }
   if (focusKey !== lastFocusKey) {
     setLastFocusKey(focusKey);
     setPointer({ line: focus.line, column: focus.column });
@@ -372,6 +542,10 @@ export function Editor({
     positioned.find(
       (entry) => !entry.row.old && entry.row.line === Math.min(focus.line, lines.length),
     )?.top ?? 0;
+  const findTargetTop = activeFindMatch
+    ? (positioned.find((entry) => !entry.row.old && entry.row.line === activeFindMatch.line)?.top ??
+      null)
+    : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Jump the virtualized viewport instantly on mount or explicit navigation.
   useLayoutEffect(() => {
     if (lastScrolledFocusKey.current === focusKey) return;
@@ -379,6 +553,30 @@ export function Editor({
     const el = viewport.current;
     if (el) el.scrollTop = Math.max(0, target - el.clientHeight * 0.34);
   }, [focusKey, target]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll the editor to the active Find-in-File match when the query or step changes.
+  useLayoutEffect(() => {
+    if (findScrollSeq === lastScrolledFindSeq.current) return;
+    lastScrolledFindSeq.current = findScrollSeq;
+    const el = viewport.current;
+    if (el && findTargetTop !== null) {
+      el.scrollTop = Math.max(0, findTargetTop - el.clientHeight * 0.34);
+    }
+  }, [findScrollSeq, findTargetTop]);
+  function stepFindMatch(delta: 1 | -1) {
+    const count = findResult.matches.length;
+    if (count === 0) return;
+    const nextIdx =
+      ((((activeFindIndex < 0 ? 0 : activeFindIndex) + delta) % count) + count) % count;
+    setFindIndex(nextIdx);
+    setFindScrollSeq((n) => n + 1);
+    const hit = findResult.matches[nextIdx]!;
+    setPointer({ line: hit.line, column: hit.from + 1 });
+    if (folded.size) {
+      setFolded(
+        new Set([...folded].filter((n) => n >= hit.line || (folds.get(n) ?? 0) <= hit.line)),
+      );
+    }
+  }
   function leave() {
     window.clearTimeout(timer.current);
     setRequest((current) => (current?.operation === "hover" ? null : current));
@@ -409,13 +607,29 @@ export function Editor({
       style={style}
       className="flex min-h-0 flex-1 flex-col bg-background text-foreground"
     >
+      {findBar.open && (
+        <EditorFindBar
+          state={findBar.state}
+          seq={findBar.seq}
+          matchCount={findResult.matches.length}
+          activeIndex={Math.max(0, activeFindIndex)}
+          capped={findResult.capped}
+          error={findResult.error}
+          hasChanges={doc.hunks.length > 0}
+          onChange={findBar.onChange}
+          onStep={stepFindMatch}
+          onClose={findBar.onClose}
+          onFocusEditor={() => viewport.current?.focus({ preventScroll: true })}
+        />
+      )}
       <div
         ref={viewport}
+        tabIndex={-1}
         data-workbench-editor={path}
         data-mode={mode}
         data-line={focus.line}
         dir="ltr"
-        className="relative min-h-0 flex-1 overflow-auto bg-background font-mono text-xs leading-5.5 select-text [tab-size:2]"
+        className="relative min-h-0 flex-1 overflow-auto bg-background font-mono text-xs leading-5.5 outline-none select-text [tab-size:2]"
         onScroll={(event) => {
           setScroll(event.currentTarget.scrollTop);
           leave();
@@ -554,6 +768,8 @@ export function Editor({
                           ? request.column
                           : undefined
                       }
+                      findMatches={old ? undefined : matchesByLine.get(line)}
+                      activeMatch={old ? undefined : activeFindMatch}
                       tokens={(old ? baseTokens : headTokens)[line - 1]}
                       leave={leave}
                       inspect={(op, column, rect) => inspect(op, line, column, rect)}

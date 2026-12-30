@@ -292,6 +292,18 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       isComposerBehindModal(doc, { embedded: false })
     )
       return;
+    // Let the open Code workbench own ⇧⌘E (Recent Locations) when focused or maximized.
+    if (
+      command === "composer.effort" &&
+      doc.querySelector("[data-diff-workbench]") !== null &&
+      (eventPathContainsSelector(event, "[data-diff-workbench]") ||
+        (doc.querySelector('[data-diff-workbench-maximized="true"]') !== null &&
+          !eventPathContainsSelector(
+            event,
+            '[data-workspace-area="composer"], [data-workspace-area="conversation"], [data-slot="sidebar"]',
+          )))
+    )
+      return;
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
