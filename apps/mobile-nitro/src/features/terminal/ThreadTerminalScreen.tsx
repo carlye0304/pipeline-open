@@ -65,8 +65,11 @@ import {
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
 } from "./terminalMenu.ts";
-import { getMobileTerminalTheme } from "./terminalTheme.ts";
-import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState.ts";
+import { getMobileTerminalTheme } from "@t3tools/shared/mobileTerminalTheme";
+import {
+  cacheTerminalGridSize,
+  getCachedTerminalGridSize,
+} from "@t3tools/shared/mobileTerminalUiState";
 import {
   type TerminalAccessoryItem,
   TerminalSurface,

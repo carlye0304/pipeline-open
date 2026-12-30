@@ -1,7 +1,10 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DeviceServiceState } from "@t3tools/contracts/device";
 import { describe, expect, it } from "vite-plus/test";
-import { selectedThreadDevicePreview, threadDevicePreviews } from "./threadDevicePreviews.ts";
+import {
+  selectedThreadDevicePreview,
+  threadDevicePreviews,
+} from "@t3tools/client-runtime/device/thread-device-previews";
 
 describe("threadDevicePreviews", () => {
   it("filters sessions by thread and resolves device/host labels", () => {

@@ -6,7 +6,7 @@ import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
+import type { NativeReviewDiffFile } from "@t3tools/client-runtime/native-review-diff-types";
 import { diffHighlightTraceHash, traceDiffHighlight } from "../diffs/nativeReviewDiffTrace";
 import type { ReviewParsedDiff } from "../review/reviewModel";
 import {

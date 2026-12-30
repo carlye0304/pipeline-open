@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
+import { resolveHighlightLanguage } from "@t3tools/client-runtime/highlight-language";
 import { highlightCode, type HighlightedLines, type HighlightScheme } from "../../lib/highlights";
 
 export function useMarkdownCodeHighlight(input: {

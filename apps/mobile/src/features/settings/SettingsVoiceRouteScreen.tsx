@@ -19,7 +19,7 @@ import {
   type MicrophoneEntry,
   type MicrophoneKind,
   microphoneEntryKey,
-} from "../../lib/microphonePriority";
+} from "@t3tools/shared/microphonePriority";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";

@@ -21,8 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 
-import { filterCommandPaletteItems } from "../../apps/mobile/src/features/keyboard/commandPaletteItems.ts";
-import { filterCommandPaletteItems as filterNitroPaletteItems } from "../../apps/mobile-nitro/src/features/keyboard/commandPaletteItems.ts";
+import { filterCommandPaletteItems } from "../../packages/client-runtime/src/mobileCommandPalette.ts";
 import * as ProjectionStore from "../../apps/server/src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../apps/server/src/orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "../../apps/server/src/orchestration-v2/ThreadSearch.ts";
@@ -357,7 +356,14 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
       ),
     ),
     "nitro palette": titles(
-      filterNitroPaletteItems(mobileItems, query, messageKeys, nowMs, matchByThread, palette.lead),
+      filterCommandPaletteItems(
+        mobileItems,
+        query,
+        messageKeys,
+        nowMs,
+        matchByThread,
+        palette.lead,
+      ),
     ),
   } satisfies SurfaceRows;
 }, Effect.provide(layer));

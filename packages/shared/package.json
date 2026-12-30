@@ -48,6 +48,7 @@
     "./windowsSystem": "./src/windowsSystem.ts",
     "./envTrampoline": "./src/envTrampoline.ts",
     "./semver": "./src/semver.ts",
+    "./shakeDetector": "./src/shakeDetector.ts",
     "./Net": "./src/Net.ts",
     "./DrainableWorker": "./src/DrainableWorker.ts",
     "./KeyedCoalescingWorker": "./src/KeyedCoalescingWorker.ts",
@@ -218,7 +219,14 @@
     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
-    "./turnFoldReplies": "./src/turnFoldReplies.ts"
+    "./turnFoldReplies": "./src/turnFoldReplies.ts",
+    "./mobileHighlights": "./src/mobileHighlights.generated.ts",
+    "./annotationStroke": "./src/annotationStroke.ts",
+    "./mobileTerminalTheme": "./src/mobileTerminalTheme.ts",
+    "./microphonePriority": "./src/microphonePriority.ts",
+    "./mobileTerminalUiState": "./src/mobileTerminalUiState.ts",
+    "./usageEnvironmentSelection": "./src/usageEnvironmentSelection.ts",
+    "./mobileFileTree": "./src/mobileFileTree.ts"
   },
   "dependencies": {
     "@lezer/markdown": "1.8.3",

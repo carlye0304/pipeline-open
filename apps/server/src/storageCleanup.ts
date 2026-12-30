@@ -1882,17 +1882,22 @@ const make = Effect.gen(function* () {
     // Keys are only compared, never opened, so they take pathKey's Windows case folding.
     const canonicalPaths = new Map<string, string>();
     const missingPaths = new Set<string>();
-    const canonical = Effect.fnUntraced(function* (target: string) {
+    const canonicalIn = Effect.fnUntraced(function* (
+      cache: Map<string, string>,
+      target: string,
+      recordMissing = false,
+    ) {
       if (isWslSharePath(target)) return pathKey(target);
       const resolved = path.resolve(target);
-      const cached = canonicalPaths.get(resolved);
+      const cached = cache.get(resolved);
       if (cached !== undefined) return cached;
       const realPath = yield* realPathIfPresent(resolved);
-      if (realPath === null) missingPaths.add(resolved);
+      if (recordMissing && realPath === null) missingPaths.add(resolved);
       const key = pathKey(realPath ?? resolved);
-      canonicalPaths.set(resolved, key);
+      cache.set(resolved, key);
       return key;
     });
+    const canonical = (target: string) => canonicalIn(canonicalPaths, target, true);
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
@@ -1977,16 +1982,24 @@ const make = Effect.gen(function* () {
     const occupies = Effect.fnUntraced(function* (
       worktreePaths: ReadonlyArray<string>,
       target: string,
+      cache: Map<string, string> = canonicalPaths,
     ) {
-      return occupiesKey(worktreePaths.map(pathKey), pathKey(target), yield* canonical(target));
+      return occupiesKey(
+        worktreePaths.map(pathKey),
+        pathKey(target),
+        yield* canonicalIn(cache, target, cache === canonicalPaths),
+      );
     });
-    const hasTerminal = Effect.fnUntraced(function* (worktreePaths: ReadonlyArray<string>) {
+    const hasTerminal = Effect.fnUntraced(function* (
+      worktreePaths: ReadonlyArray<string>,
+      cache: Map<string, string> = canonicalPaths,
+    ) {
       for (const terminal of yield* terminals.listMetadata) {
         if (terminal.status !== "starting" && terminal.status !== "running") continue;
         if (
           (terminal.worktreePath !== null &&
-            (yield* occupies(worktreePaths, terminal.worktreePath))) ||
-          (yield* occupies(worktreePaths, terminal.cwd))
+            (yield* occupies(worktreePaths, terminal.worktreePath, cache))) ||
+          (yield* occupies(worktreePaths, terminal.cwd, cache))
         )
           return true;
       }
@@ -2032,6 +2045,37 @@ const make = Effect.gen(function* () {
       ),
       ...deletedThreads.filter((_thread, index) => !groups.has(deletedKeys[index]!)),
     ];
+    // Lazily pre-index all live worktree keys and their directory ancestors in a scan-private
+    // cache (never mutating `canonicalPaths` or authorizing under-lease deletion).
+    let liveOccupantsByPath: Map<string, Array<number>> | null = null;
+    const ensureLiveOccupantsByPath = Effect.fnUntraced(function* () {
+      if (liveOccupantsByPath !== null) return liveOccupantsByPath;
+      const scanLiveCanonicalPaths = new Map<string, string>();
+      const byPath = new Map<string, Array<number>>();
+      const indexLiveKey = (dir: string, keyIndex: number) => {
+        let current = dir;
+        while (true) {
+          let bucket = byPath.get(current);
+          if (bucket === undefined) {
+            bucket = [keyIndex];
+            byPath.set(current, bucket);
+          } else if (bucket[bucket.length - 1] !== keyIndex) {
+            bucket.push(keyIndex);
+          }
+          const parent = path.dirname(current);
+          if (parent === current) break;
+          current = parent;
+        }
+      };
+      for (let index = 0; index < liveKeys.length; index += 1) {
+        const key = liveKeys[index]!;
+        const latestKey = yield* canonicalIn(scanLiveCanonicalPaths, key);
+        indexLiveKey(key, index);
+        if (latestKey !== key) indexLiveKey(latestKey, index);
+      }
+      liveOccupantsByPath = byPath;
+      return byPath;
+    });
     // Deleted threads can share a checkout. Reuse only reasons to keep it, never permission to remove it.
     const dirtyWorktrees = new Map<string, string>();
     for (const thread of candidates) {
@@ -2094,21 +2138,47 @@ const make = Effect.gen(function* () {
           ),
         );
         // Threads bound to another checkout or a subdirectory inside the removed folder share it.
-        // A key is resolved again on first use: its folder may since have become a link into this one.
-        // Untraced, and reads the cache directly: it visits every thread for every folder on disk.
-        const threadsElsewhereInFolder = Effect.fnUntraced(function* (keys: ReadonlyArray<string>) {
-          const guardedKeys = [...new Set(guardedPaths.map(pathKey))];
+        // Under the lease (`fresh`), pass a dedicated live cache so symlink retargets are always seen.
+        const threadsElsewhereInFolder = Effect.fnUntraced(function* (
+          keys: ReadonlyArray<string>,
+          targetGuardedPaths: ReadonlyArray<string>,
+          targetWorktreeKey: string,
+          cache: Map<string, string>,
+        ) {
+          const guardedKeys = [...new Set(targetGuardedPaths.map(pathKey))];
           let count = 0;
           for (const key of keys) {
-            if (key === worktreeKey) continue;
-            const latestKey = canonicalPaths.get(key) ?? (yield* canonical(key));
+            if (key === targetWorktreeKey) continue;
+            const latestKey = yield* canonicalIn(cache, key, cache === canonicalPaths);
             if (occupiesKey(guardedKeys, key, latestKey)) count++;
           }
           return count;
         });
+        const liveThreadsElsewhereInFolder = Effect.fnUntraced(function* () {
+          const byPath = yield* ensureLiveOccupantsByPath();
+          const guardedKeys = [...new Set(guardedPaths.map(pathKey))];
+          if (guardedKeys.length === 1) {
+            const hits = byPath.get(guardedKeys[0]!);
+            if (hits === undefined) return 0;
+            let count = 0;
+            for (const index of hits) {
+              if (liveKeys[index] !== worktreeKey) count += 1;
+            }
+            return count;
+          }
+          const matched = new Set<number>();
+          for (const guardedKey of guardedKeys) {
+            const hits = byPath.get(guardedKey);
+            if (hits === undefined) continue;
+            for (const index of hits) {
+              if (liveKeys[index] !== worktreeKey) matched.add(index);
+            }
+          }
+          return matched.size;
+        });
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
+        const elsewhere = yield* liveThreadsElsewhereInFolder();
         if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
           return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
@@ -2177,10 +2247,30 @@ const make = Effect.gen(function* () {
         // Re-read this path's threads and sessions so new activity cancels removal. Screening before
         // the lease reuses the sweep's snapshot; the check under the lease reads everything again.
         const blockedSinceCheck = Effect.fnUntraced(function* (fresh: boolean) {
+          const checkCanonicalPaths = fresh ? new Map<string, string>() : canonicalPaths;
+          const checkWorktreeKey = fresh
+            ? yield* canonicalIn(checkCanonicalPaths, worktreePath)
+            : worktreeKey;
+          const checkGuardedKey =
+            fresh && taskFolder !== null
+              ? yield* canonicalIn(checkCanonicalPaths, guardedPath)
+              : guardedPaths[1];
+          if (
+            fresh &&
+            (checkWorktreeKey !== worktreeKey ||
+              (taskFolder !== null && checkGuardedKey !== guardedPaths[1]))
+          ) {
+            return "thread activity or shared worktree changed since check";
+          }
+          const checkGuardedPaths = fresh
+            ? taskFolder === null
+              ? [worktreePath, checkWorktreeKey]
+              : [guardedPath, checkGuardedKey!]
+            : guardedPaths;
           const latestProjects = fresh ? yield* projectStore.listShells() : snapshot.projects;
           if (
             yield* containsProjectRoot(
-              guardedPaths,
+              checkGuardedPaths,
               [project, ...latestProjects],
               fresh ? undefined : projectRealPaths,
             )
@@ -2190,12 +2280,20 @@ const make = Effect.gen(function* () {
             ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
             : [];
           const bindingKeys = yield* Effect.forEach(bindings, (binding) =>
-            canonical(binding.worktreePath),
+            canonicalIn(checkCanonicalPaths, binding.worktreePath, !fresh),
           );
-          const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
-          const latestElsewhere = yield* threadsElsewhereInFolder(bindingKeys);
+          const latest = bindings.filter(
+            (_binding, index) => bindingKeys[index] === checkWorktreeKey,
+          );
+          const latestElsewhere = yield* threadsElsewhereInFolder(
+            bindingKeys,
+            checkGuardedPaths,
+            checkWorktreeKey,
+            checkCanonicalPaths,
+          );
           if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
-          if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
+          if (yield* hasTerminal(checkGuardedPaths, checkCanonicalPaths))
+            return waitForStop("open terminal");
           const latestThreadIds = fresh
             ? latest.map((binding) => binding.threadId)
             : group.map((member) => member.id);
@@ -2225,15 +2323,18 @@ const make = Effect.gen(function* () {
             );
             const latestGroup = latestShells.filter((shell) => shell !== null);
             const latestKeys = yield* Effect.forEach(latestGroup, (shell) =>
-              shell.worktreePath === null ? Effect.succeed(null) : canonical(shell.worktreePath),
+              shell.worktreePath === null
+                ? Effect.succeed(null)
+                : canonicalIn(checkCanonicalPaths, shell.worktreePath),
             );
             const latestOwner = worktreeOwner(deleted ? [thread, ...latestGroup] : latestGroup);
+            const groupById = new Map(group.map((member) => [member.id, member] as const));
             if (
               latestGroup.length !== group.length ||
               latestOwner?.id !== thread.id ||
               latestOwner?.branch !== thread.branch ||
               latestGroup.some((shell, index) => {
-                const previous = group.find((member) => member.id === shell.id);
+                const previous = groupById.get(shell.id);
                 return (
                   previous === undefined ||
                   shell.branch !== thread.branch ||
@@ -2278,7 +2379,7 @@ const make = Effect.gen(function* () {
           // Ready persisted sessions may have released their runtime; only live sessions protect the path.
           for (const session of sessions) {
             if (
-              (yield* occupies(guardedPaths, session.cwd)) &&
+              (yield* occupies(checkGuardedPaths, session.cwd, checkCanonicalPaths)) &&
               (yield* providerSessions.isLive(session.id))
             )
               return waitForStop("provider session is still open");
@@ -2328,6 +2429,7 @@ const make = Effect.gen(function* () {
               Effect.gen(function* () {
                 // The walk takes time: a turn may have started, or a file may have entered Git.
                 if (yield* blocked(true)) return null;
+                if (pathKey(yield* fs.realPath(checkoutPath)) !== pathKey(root)) return null;
                 if (yield* branchChanged(root, branch, mergedHead)) return "changed";
                 const head = yield* git.resolveCommit({ cwd: root, revision: "HEAD" });
                 if (head.commitSha !== checkedHead) return null;
@@ -2407,7 +2509,11 @@ const make = Effect.gen(function* () {
                 (yield* blockedSinceCheck(true));
               if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
               if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
-              yield* fs.remove(worktreePath, { recursive: true });
+              const finalRealPath = yield* realPathIfPresent(worktreePath);
+              if (finalRealPath === null || pathKey(finalRealPath) !== worktreeKey) {
+                return keep("thread activity or shared worktree changed since check");
+              }
+              yield* fs.remove(finalRealPath, { recursive: true });
               entries.push({
                 ...entry,
                 outcome: "removed",

@@ -4019,6 +4019,153 @@ export function makeClaudeUserMessage(input: {
   };
 }
 
+const PDF_DELIMITER_BYTES = (() => {
+  const table = new Uint8Array(256);
+  for (let byte = 0; byte <= 32; byte += 1) table[byte] = 1;
+  for (const ch of "()<>[]{}/%") table[ch.charCodeAt(0)] = 1;
+  return table;
+})();
+
+class ClaudeWakeBuffer {
+  private queue: Array<SDKMessage | undefined> = [];
+  private head = 0;
+  private liveCount = 0;
+  private taskNotificationCount = 0;
+  private readonly positionsByMessage = new Map<SDKMessage, number | Array<number>>();
+  private readonly taskStartedCounts = new Map<string, number>();
+  private cachedMessages: ReadonlyArray<SDKMessage> | null = null;
+  detail: string | null;
+
+  constructor(detail: string | null = null, initial?: ReadonlyArray<SDKMessage>) {
+    this.detail = detail;
+    if (initial !== undefined && initial.length > 0) {
+      for (const message of initial) this.append(message, null);
+      this.cachedMessages = initial;
+    }
+  }
+
+  get isEmpty(): boolean {
+    return this.liveCount === 0;
+  }
+
+  get messages(): ReadonlyArray<SDKMessage> {
+    if (this.cachedMessages !== null) return this.cachedMessages;
+    const result: Array<SDKMessage> = [];
+    for (let i = this.head; i < this.queue.length; i += 1) {
+      const entry = this.queue[i];
+      if (entry !== undefined) result.push(entry);
+    }
+    this.cachedMessages = result;
+    return result;
+  }
+
+  has(message: SDKMessage): boolean {
+    return this.positionsByMessage.has(message);
+  }
+
+  hasTaskNotification(): boolean {
+    return this.taskNotificationCount > 0;
+  }
+
+  hasTaskStarted(taskId: string): boolean {
+    return (this.taskStartedCounts.get(taskId) ?? 0) > 0;
+  }
+
+  append(message: SDKMessage, detail: string | null): void {
+    const pos = this.queue.length;
+    this.queue.push(message);
+    const existing = this.positionsByMessage.get(message);
+    if (existing === undefined) {
+      this.positionsByMessage.set(message, pos);
+    } else if (typeof existing === "number") {
+      this.positionsByMessage.set(message, [existing, pos]);
+    } else {
+      existing.push(pos);
+    }
+    this.liveCount += 1;
+    if (message.type === "system") {
+      if (message.subtype === "task_notification") {
+        this.taskNotificationCount += 1;
+      } else if (message.subtype === "task_started") {
+        this.taskStartedCounts.set(
+          message.task_id,
+          (this.taskStartedCounts.get(message.task_id) ?? 0) + 1,
+        );
+      }
+    }
+    if (detail !== null) this.detail = detail;
+    this.cachedMessages = null;
+  }
+
+  removeFirst(message: SDKMessage): boolean {
+    const stored = this.positionsByMessage.get(message);
+    if (stored === undefined) return false;
+    let pos: number;
+    if (typeof stored === "number") {
+      pos = stored;
+      this.positionsByMessage.delete(message);
+    } else {
+      pos = stored.shift()!;
+      if (stored.length === 1) {
+        this.positionsByMessage.set(message, stored[0]!);
+      } else if (stored.length === 0) {
+        this.positionsByMessage.delete(message);
+      }
+    }
+    this.queue[pos] = undefined;
+    this.liveCount -= 1;
+    if (message.type === "system") {
+      if (message.subtype === "task_notification") {
+        this.taskNotificationCount -= 1;
+      } else if (message.subtype === "task_started") {
+        const nextCount = (this.taskStartedCounts.get(message.task_id) ?? 1) - 1;
+        if (nextCount <= 0) this.taskStartedCounts.delete(message.task_id);
+        else this.taskStartedCounts.set(message.task_id, nextCount);
+      }
+    }
+    while (this.head < this.queue.length && this.queue[this.head] === undefined) {
+      this.head += 1;
+    }
+    if (this.head >= 64 && this.head * 2 >= this.queue.length) {
+      const compacted: Array<SDKMessage | undefined> = [];
+      this.positionsByMessage.clear();
+      for (let i = this.head; i < this.queue.length; i += 1) {
+        const entry = this.queue[i];
+        if (entry === undefined) continue;
+        const nextPos = compacted.length;
+        compacted.push(entry);
+        const existing = this.positionsByMessage.get(entry);
+        if (existing === undefined) {
+          this.positionsByMessage.set(entry, nextPos);
+        } else if (typeof existing === "number") {
+          this.positionsByMessage.set(entry, [existing, nextPos]);
+        } else {
+          existing.push(nextPos);
+        }
+      }
+      this.queue = compacted;
+      this.head = 0;
+    }
+    this.cachedMessages = null;
+    return true;
+  }
+
+  filter(predicate: (entry: SDKMessage, index: number) => boolean): boolean {
+    const current = this.messages;
+    const kept = current.filter(predicate);
+    if (kept.length === current.length) return false;
+    this.queue = [];
+    this.head = 0;
+    this.liveCount = 0;
+    this.taskNotificationCount = 0;
+    this.positionsByMessage.clear();
+    this.taskStartedCounts.clear();
+    for (const entry of kept) this.append(entry, null);
+    this.cachedMessages = kept;
+    return true;
+  }
+}
+
 // Never decode streams just to enforce a provider limit. Only accept an explicit,
 // uncompressed page tree whose /Count agrees with the visible page objects.
 const estimateClaudePdfPages = (bytes: Buffer): number | null => {
@@ -4029,8 +4176,7 @@ const estimateClaudePdfPages = (bytes: Buffer): number | null => {
   let catalog = false;
   let pageTree = false;
   let previous = "";
-  const delimiter = (byte: number) =>
-    byte <= 32 || "()<>[]{}/%".includes(String.fromCharCode(byte));
+  const delimiter = (byte: number) => PDF_DELIMITER_BYTES[byte] === 1;
   for (let i = 0; i < bytes.length;) {
     const byte = bytes[i]!;
     if (byte === 37) {
@@ -8124,12 +8270,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const bufferedResultArrivals = new WeakMap<SDKMessage, DateTime.Utc>();
         // A continuation can replay a wake on a later query; only the query that wrote it can finish it.
         const bufferedWakeSources = new WeakMap<SDKMessage, ClaudeAgentSdkQuerySession>();
-        const wakeBuffers = yield* Ref.make(
-          new Map<
-            string,
-            { readonly messages: ReadonlyArray<SDKMessage>; readonly detail: string | null }
-          >(),
-        );
+        const wakeBuffers = yield* Ref.make(new Map<string, ClaudeWakeBuffer>());
         // Wake results lack task ids and can follow queued prompts; retain reports for one user turn.
         // Keep report stamps atomic with turn changes.
         const wakeReportsByNativeThread = yield* Ref.make<{
@@ -10424,8 +10565,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           Ref.update(wakeBuffers, (current) => {
             const entry = current.get(nativeThreadId);
             if (entry === undefined) return current;
-            const outcomeIndex = entry.messages.indexOf(outcome);
-            const messages = entry.messages.filter(
+            const outcomeIndex = entry.has(outcome) ? entry.messages.indexOf(outcome) : -1;
+            entry.filter(
               (buffered, index) =>
                 !(
                   (outcomeIndex === -1 || index < outcomeIndex) &&
@@ -10434,9 +10575,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   buffered.task_id === taskId
                 ),
             );
-            return messages.length === entry.messages.length
-              ? current
-              : new Map(current).set(nativeThreadId, { ...entry, messages });
+            return current;
           });
 
         // Claude Code records the effort a subagent ran at only in its transcript.
@@ -13157,8 +13296,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               wakeInput.nativeThreadId,
               message.task_id,
             ));
-          const bufferedMessages =
-            (yield* Ref.get(wakeBuffers)).get(wakeInput.nativeThreadId)?.messages ?? [];
+          const wakeBuffer = (yield* Ref.get(wakeBuffers)).get(wakeInput.nativeThreadId);
           const isNestedSubagentNotification =
             isNotification &&
             !isPendingTaskNotification &&
@@ -13169,12 +13307,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !isNestedSubagentNotification &&
             ((yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id)?.task.status ===
               "running" ||
-              bufferedMessages.some(
-                (entry) =>
-                  entry.type === "system" &&
-                  entry.subtype === "task_started" &&
-                  entry.task_id === message.task_id,
-              ));
+              (wakeBuffer?.hasTaskStarted(message.task_id) ?? false));
           // Idle-wake task_started must reach the continuation drain before child frames can find their owner.
           const isNewSubagentTaskStarted =
             message.type === "system" &&
@@ -13294,7 +13427,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
           } else if (isPendingSubagentNotification) {
             const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
-            const started = bufferedMessages.find(
+            const started = (wakeBuffer?.messages ?? []).find(
               (entry) =>
                 entry.type === "system" &&
                 entry.subtype === "task_started" &&
@@ -13327,11 +13460,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           yield* Ref.update(wakeBuffers, (current) => {
             const existing = current.get(wakeInput.nativeThreadId);
+            if (existing !== undefined) {
+              existing.append(message, notificationSummary ?? null);
+              return current;
+            }
             const updated = new Map(current);
-            updated.set(wakeInput.nativeThreadId, {
-              messages: [...(existing?.messages ?? []), message],
-              detail: notificationSummary ?? existing?.detail ?? null,
-            });
+            const created = new ClaudeWakeBuffer(notificationSummary ?? null);
+            created.append(message, null);
+            updated.set(wakeInput.nativeThreadId, created);
             return updated;
           });
           if (isPendingTaskNotification) {
@@ -13350,10 +13486,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Open continuations only after root init, user, assistant, or result frames prove a wake began.
           // Background child frames can stream while the root is idle.
           const buffered = (yield* Ref.get(wakeBuffers)).get(wakeInput.nativeThreadId);
-          const hasBufferedNotification =
-            buffered?.messages.some(
-              (entry) => entry.type === "system" && entry.subtype === "task_notification",
-            ) ?? false;
+          const hasBufferedNotification = buffered?.hasTaskNotification() ?? false;
           const isNativeOpaqueWakeFrame =
             hasBufferedNotification &&
             (message.type === "assistant" || message.type === "user") &&
@@ -13525,7 +13658,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const updated = new Map(current);
             if (messages.length === 0) updated.delete(nativeThreadId);
             else
-              updated.set(nativeThreadId, { messages, detail: claudeWakeBufferDetail(messages) });
+              updated.set(
+                nativeThreadId,
+                new ClaudeWakeBuffer(claudeWakeBufferDetail(messages), messages),
+              );
             return [true, updated] as const;
           });
           if (!replaced) return false;
@@ -14178,12 +14314,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const hasBufferedStart =
                 (yield* Ref.get(wakeBuffers))
                   .get(liveQuery.nativeThreadId)
-                  ?.messages.some(
-                    (entry) =>
-                      entry.type === "system" &&
-                      entry.subtype === "task_started" &&
-                      entry.task_id === message.task_id,
-                  ) ?? false;
+                  ?.hasTaskStarted(message.task_id) ?? false;
               const canApplyOutcome =
                 subagentStopOutcomes.has(message.task_id) ||
                 (!hasBufferedStart && registered?.task.workflow === undefined);
@@ -15306,8 +15437,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* Ref.update(wakeBuffers, (current) => {
                 const entry = current.get(liveQuery.nativeThreadId);
                 if (entry === undefined) return current;
-                const replayIndex = entry.messages.indexOf(message);
-                const messages = entry.messages.filter(
+                const replayIndex = entry.has(message) ? entry.messages.indexOf(message) : -1;
+                entry.filter(
                   (buffered, index) =>
                     !(
                       (replayIndex === -1 || index < replayIndex) &&
@@ -15317,9 +15448,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       buffered.task_id === message.task_id
                     ),
                 );
-                return messages.length === entry.messages.length
-                  ? current
-                  : new Map(current).set(liveQuery.nativeThreadId, { ...entry, messages });
+                return current;
               });
               yield* followSubagentTranscriptEffort(context, message.task_id);
             }
@@ -15390,20 +15519,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const entry = current.get(liveQuery.nativeThreadId);
                 if (
                   entry === undefined ||
-                  entry.messages.includes(message) ||
-                  !entry.messages.some(
-                    (buffered) =>
-                      buffered.type === "system" &&
-                      buffered.subtype === "task_started" &&
-                      buffered.task_id === message.task_id,
-                  )
+                  entry.has(message) ||
+                  !entry.hasTaskStarted(message.task_id)
                 ) {
                   return current;
                 }
-                return new Map(current).set(liveQuery.nativeThreadId, {
-                  ...entry,
-                  messages: [...entry.messages, message],
-                });
+                entry.append(message, null);
+                return current;
               });
             }
             if (!appliedSubagentOutcomes.has(message) && isRegistered) {
@@ -18389,9 +18511,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     opaqueReplayTombstones.has(entry.task_id),
                 );
                 for (const entry of drained) {
-                  if (
-                    !(yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages.includes(entry)
-                  ) {
+                  if (!(yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.has(entry)) {
                     continue;
                   }
                   if (entry.type !== "result") {
@@ -18408,16 +18528,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }
                   yield* Ref.update(wakeBuffers, (current) => {
                     const buffered = current.get(nativeThreadId);
-                    if (buffered === undefined) return current;
-                    const index = buffered.messages.indexOf(entry);
-                    if (index === -1) return current;
-                    const messages = [
-                      ...buffered.messages.slice(0, index),
-                      ...buffered.messages.slice(index + 1),
-                    ];
+                    if (buffered === undefined || !buffered.removeFirst(entry)) return current;
+                    if (!buffered.isEmpty) return current;
                     const next = new Map(current);
-                    if (messages.length === 0) next.delete(nativeThreadId);
-                    else next.set(nativeThreadId, { ...buffered, messages });
+                    next.delete(nativeThreadId);
                     return next;
                   });
                 }

@@ -10,12 +10,15 @@ import {
   highlightNativeReviewDiffVisibleRows,
   type NativeReviewDiffHighlightChunk,
 } from "./nativeReviewDiffHighlighter.ts";
-import type { NativeReviewDiffFile, NativeReviewDiffRow } from "./nativeReviewDiffTypes.ts";
+import type {
+  NativeReviewDiffFile,
+  NativeReviewDiffRow,
+} from "@t3tools/client-runtime/native-review-diff-types";
 
 import {
   createReviewDiffHighlightScheduler,
   type NativeReviewVisibleRange,
-} from "./reviewDiffHighlightScheduler.ts";
+} from "@t3tools/client-runtime/mobile-review-diff-highlight-scheduler";
 
 /** A token patch for the native view, with the keys its delivery is acknowledged by. */
 export interface NativeReviewTokenPatch {

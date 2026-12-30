@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { loopbackUrlForDevice } from "./browserTabs";
+import { loopbackUrlForDevice } from "@t3tools/client-runtime/mobile-browser-tabs";
 
 describe("loopbackUrlForDevice", () => {
   it("opens only the environment's loopback pages on this device", () => {

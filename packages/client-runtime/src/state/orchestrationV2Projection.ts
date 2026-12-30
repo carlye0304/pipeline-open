@@ -168,18 +168,97 @@ function reasoningPreviewMatches(preview: string, text: string): boolean {
 // A deduped item repeats a record the stream just sent, so search newest first.
 function latestBodies(projection: OrchestrationV2ThreadProjection): DedupedBodySource {
   return {
-    messageText: (id) => projection.messages.findLast((message) => message.id === id)?.text,
-    checkpointFiles: (id) =>
-      projection.checkpoints.findLast((checkpoint) => checkpoint.id === id)?.files,
-    subagent: (id) => projection.subagents.findLast((subagent) => subagent.id === id),
+    messageText: (id) => {
+      const index = findLastIdIndex(projection.messages, id);
+      return index === -1 ? undefined : projection.messages[index]!.text;
+    },
+    checkpointFiles: (id) => {
+      const index = findLastIdIndex(projection.checkpoints, id);
+      return index === -1 ? undefined : projection.checkpoints[index]!.files;
+    },
+    subagent: (id) => {
+      const index = findLastIdIndex(projection.subagents, id);
+      return index === -1 ? undefined : projection.subagents[index];
+    },
   };
+}
+
+type VisibleRows = OrchestrationV2ThreadProjection["visibleTurnItems"];
+type VisiblePrefix = {
+  readonly indexes: ReadonlyMap<unknown, number>;
+  readonly length: number;
+  readonly minLocalOrdinal: number | null;
+  readonly maxLocalOrdinal: number | null;
+  readonly positionsContiguous: boolean;
+  readonly minLocalOrdinalByRun: ReadonlyMap<unknown, number>;
+};
+
+const visiblePrefixes = new WeakMap<VisibleRows, VisiblePrefix>();
+
+function visiblePrefix(rows: VisibleRows): VisiblePrefix | undefined {
+  if (rows.length < MIN_INDEXED_LENGTH) return undefined;
+  const cached = visiblePrefixes.get(rows);
+  if (cached !== undefined && rows.length - cached.length <= MAX_UNINDEXED_SUFFIX) return cached;
+  const indexes = new Map<unknown, number>();
+  const minLocalOrdinalByRun = new Map<unknown, number>();
+  let minLocalOrdinal: number | null = null;
+  let maxLocalOrdinal: number | null = null;
+  let positionsContiguous = true;
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    indexes.set(row.sourceItemId, index);
+    if (row.position !== index) positionsContiguous = false;
+    if (row.visibility === "local") {
+      const { ordinal, runId } = row.item;
+      if (minLocalOrdinal === null || ordinal < minLocalOrdinal) minLocalOrdinal = ordinal;
+      if (maxLocalOrdinal === null || ordinal > maxLocalOrdinal) maxLocalOrdinal = ordinal;
+      if (runId !== null) {
+        const previousMin = minLocalOrdinalByRun.get(runId);
+        if (previousMin === undefined || ordinal < previousMin) {
+          minLocalOrdinalByRun.set(runId, ordinal);
+        }
+      }
+    }
+  }
+  const prefix: VisiblePrefix = {
+    indexes,
+    length: rows.length,
+    minLocalOrdinal,
+    maxLocalOrdinal,
+    positionsContiguous,
+    minLocalOrdinalByRun,
+  };
+  visiblePrefixes.set(rows, prefix);
+  return prefix;
+}
+
+function shareVisiblePrefix(rows: VisibleRows, next: VisibleRows): void {
+  const cached = visiblePrefixes.get(rows);
+  if (cached !== undefined) visiblePrefixes.set(next, cached);
+}
+
+function findVisibleItemIndex(
+  rows: VisibleRows,
+  sourceItemId: OrchestrationV2TurnItem["id"],
+): number {
+  let index = rows.length - 1;
+  const tailEnd = Math.max(0, rows.length - STREAMED_TAIL);
+  for (; index >= tailEnd; index -= 1) {
+    if (rows[index]!.sourceItemId === sourceItemId) return index;
+  }
+  const prefix = visiblePrefix(rows);
+  const end = prefix?.length ?? 0;
+  for (; index >= end; index -= 1) {
+    if (rows[index]!.sourceItemId === sourceItemId) return index;
+  }
+  return prefix?.indexes.get(sourceItemId) ?? -1;
 }
 
 function removeVisibleItem(
   rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
   sourceItemId: OrchestrationV2TurnItem["id"],
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
-  const index = rows.findIndex((row) => row.sourceItemId === sourceItemId);
+  const index = findVisibleItemIndex(rows, sourceItemId);
   if (index === -1) return rows;
   return renumberVisibleItems([...rows.slice(0, index), ...rows.slice(index + 1)]);
 }
@@ -265,8 +344,10 @@ function activeVisibleTurnItems(
 function oldestLocalTurnOrdinal(
   rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
 ): number | null {
-  let oldest: number | null = null;
-  for (const row of rows) {
+  const prefix = visiblePrefix(rows);
+  let oldest = prefix?.minLocalOrdinal ?? null;
+  for (let index = prefix?.length ?? 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
     if (row.visibility !== "local") continue;
     if (oldest === null || row.item.ordinal < oldest) {
       oldest = row.item.ordinal;
@@ -283,35 +364,51 @@ const UNFINISHED_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new S
   "waiting",
 ]);
 
+function hasVisibleRunItemAtOrBefore(
+  rows: VisibleRows,
+  runId: OrchestrationV2Run["id"],
+  ordinal: number,
+): boolean {
+  const prefix = visiblePrefix(rows);
+  if (prefix !== undefined) {
+    const prefixMin = prefix.minLocalOrdinalByRun.get(runId);
+    if (prefixMin !== undefined && prefixMin <= ordinal) return true;
+  }
+  for (let index = prefix?.length ?? 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (row.visibility === "local" && row.item.runId === runId && row.item.ordinal <= ordinal) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function shouldDropMissingPartialTurnItem(
   projection: OrchestrationV2ThreadProjection,
   item: OrchestrationV2TurnItem,
   latestLocalTurnOrdinal: number | null | undefined,
+  alreadyMissingFromVisible = false,
 ): boolean {
   // A queued run keeps the ordinal it got when queued, so a steer sent later
   // can raise the watermark past it. Items of a run that has not finished are
   // new, not unloaded history: the first lands while the run is still queued,
   // and a bounded window can start after the ones before it.
-  if (
-    item.runId !== null &&
-    projection.runs.some((run) => run.id === item.runId && UNFINISHED_RUN_STATUSES.has(run.status))
-  ) {
-    return false;
+  if (item.runId !== null) {
+    const run = findEntity(projection.runs, item.runId);
+    if (run !== undefined && UNFINISHED_RUN_STATUSES.has(run.status)) {
+      return false;
+    }
   }
-  if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
+  if (
+    !alreadyMissingFromVisible &&
+    findVisibleItemIndex(projection.visibleTurnItems, item.id) !== -1
+  ) {
     return false;
   }
   if (item.runId === null) {
     return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
   }
-  if (
-    projection.visibleTurnItems.some(
-      (row) =>
-        row.visibility === "local" &&
-        row.item.runId === item.runId &&
-        row.item.ordinal <= item.ordinal,
-    )
-  ) {
+  if (hasVisibleRunItemAtOrBefore(projection.visibleTurnItems, item.runId, item.ordinal)) {
     return false;
   }
   return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
@@ -340,22 +437,30 @@ function upsertVisibleTurnItem(
   latestLocalTurnOrdinal: number | null | undefined,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
-  // Streamed updates land on the newest rows. Item ids are unique, so the
-  // search can start there.
-  let index = rows.length - 1;
-  // The same scan checks whether a new item can append without the ordering
-  // pass: it is later than every local row and no position needs renumbering.
-  let canAppend = true;
-  while (index >= 0) {
-    const row = rows[index]!;
-    if (row.sourceItemId === item.id) break;
+  const prefix = visiblePrefix(rows);
+  let index = -1;
+  let canAppend =
+    prefix === undefined
+      ? true
+      : prefix.positionsContiguous &&
+        (prefix.maxLocalOrdinal === null || item.ordinal > prefix.maxLocalOrdinal);
+  // Check the unindexed suffix from newest first, tracking append eligibility.
+  const suffixStart = prefix?.length ?? 0;
+  for (let i = rows.length - 1; i >= suffixStart; i -= 1) {
+    const row = rows[i]!;
+    if (row.sourceItemId === item.id) {
+      index = i;
+      break;
+    }
     if (
-      row.position !== index ||
-      (row.visibility === "local" && row.item.ordinal >= item.ordinal)
+      canAppend &&
+      (row.position !== i || (row.visibility === "local" && row.item.ordinal >= item.ordinal))
     ) {
       canAppend = false;
     }
-    index -= 1;
+  }
+  if (index === -1 && prefix !== undefined) {
+    index = prefix.indexes.get(item.id) ?? -1;
   }
   const next = {
     position: 0,
@@ -372,17 +477,28 @@ function upsertVisibleTurnItem(
   ) {
     if (previous.item === item) return rows;
     if (previous.item.ordinal === item.ordinal) {
-      return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
+      const updated = replaceProjectionArrayItem(rows, index, {
+        ...next,
+        position: previous.position,
+      });
+      if (prefix !== undefined && (index >= prefix.length || previous.item.runId === item.runId)) {
+        shareVisiblePrefix(rows, updated);
+      }
+      return updated;
     }
   }
   if (
     index === -1 &&
     partialTimeline &&
-    shouldDropMissingPartialTurnItem(projection, item, latestLocalTurnOrdinal)
+    shouldDropMissingPartialTurnItem(projection, item, latestLocalTurnOrdinal, true)
   ) {
     return rows;
   }
-  if (index === -1 && canAppend) return [...rows, { ...next, position: rows.length }];
+  if (index === -1 && canAppend) {
+    const updated = [...rows, { ...next, position: rows.length }];
+    shareVisiblePrefix(rows, updated);
+    return updated;
+  }
   // The item goes before the first later local row, as if its old row were
   // removed first. Inserts, reorders, and inherited-to-local changes need
   // this ordering pass; replacements above preserve every other row.
@@ -601,7 +717,12 @@ export function applyOrchestrationV2ProjectionEvent(
       return {
         ...next,
         visibleTurnItems: shouldShowLocalTurnItem(next, payload)
-          ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal)
+          ? upsertVisibleTurnItem(
+              visible,
+              payload,
+              partialTimeline && itemIndex !== -1,
+              latestLocalTurnOrdinal,
+            )
           : removeVisibleItem(visible.visibleTurnItems, payload.id),
       };
     }
@@ -693,23 +814,29 @@ function applyTurnItemTextDelta(
   const turnItems = replaceById(projection.turnItems, itemIndex, nextItem);
   const next = { ...projection, updatedAt: input.occurredAt, turnItems };
   const rows = projection.visibleTurnItems;
-  for (let visibleIndex = rows.length - 1; visibleIndex >= 0; visibleIndex -= 1) {
+  const visibleIndex = findVisibleItemIndex(rows, nextItem.id);
+  if (visibleIndex !== -1) {
     const row = rows[visibleIndex]!;
-    if (row.sourceItemId === nextItem.id) {
+    if (
+      row.visibility === "local" &&
+      row.sourceThreadId === nextItem.threadId &&
+      row.item.ordinal === nextItem.ordinal
+    ) {
+      const updatedRows = replaceProjectionArrayItem(rows, visibleIndex, {
+        ...row,
+        item: nextItem,
+      });
+      const cached = visiblePrefixes.get(rows);
       if (
-        row.visibility === "local" &&
-        row.sourceThreadId === nextItem.threadId &&
-        row.item.ordinal === nextItem.ordinal
+        cached !== undefined &&
+        (visibleIndex >= cached.length || row.item.runId === nextItem.runId)
       ) {
-        return {
-          ...next,
-          visibleTurnItems: replaceProjectionArrayItem(rows, visibleIndex, {
-            ...row,
-            item: nextItem,
-          }),
-        };
+        shareVisiblePrefix(rows, updatedRows);
       }
-      break;
+      return {
+        ...next,
+        visibleTurnItems: updatedRows,
+      };
     }
   }
   return {

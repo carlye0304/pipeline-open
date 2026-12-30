@@ -1088,13 +1088,6 @@ export const runEnvironmentCommand = Effect.fn("EnvironmentCommand.run")(functio
   );
 });
 
-/** `createEnvironmentRpcCommand` for services: one guarded request with its scope check. */
-export const runEnvironmentRpcCommand = <TTag extends EnvironmentUnaryRpcTag>(
-  environmentId: EnvironmentIdType,
-  tag: TTag,
-  input: EnvironmentRpcInput<TTag>,
-) => runEnvironmentCommand(environmentId, requestGuarded(tag, input), { method: tag, input });
-
 export function createEnvironmentRpcQueryAtomFamily<
   R,
   ER,

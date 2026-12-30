@@ -3113,6 +3113,107 @@ describe("storage cleanup reports and local file policies", () => {
       ),
   );
   it.effect(
+    "keeps a later scratch candidate when a running thread destination is retargeted into it mid-sweep",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          const scratchRoot = `${fixture.config.baseDir}/scratch`;
+          const scratchB = `${scratchRoot}/second-candidate`;
+          const outside = `${fixture.config.baseDir}/outside`;
+          const destination = `${outside}/destination`;
+          const alias = `${outside}/alias`;
+          yield* fixture.fs.makeDirectory(destination, { recursive: true });
+          yield* fixture.fs.symlink(destination, alias);
+          yield* fixture.fs.makeDirectory(`${scratchB}/src`, { recursive: true });
+          yield* fixture.fs.writeFileString(`${scratchB}/data.bin`, "x".repeat(4096));
+          fixture.setProjectRoots([scratchRoot]);
+          fixture.setPolicy("tracked-changes");
+          const running = shell({
+            id: ThreadId.make("thread-live"),
+            worktreePath: alias,
+            status: "running",
+          });
+          const candidateB = shell({
+            id: ThreadId.make("thread-b"),
+            worktreePath: scratchB,
+            settledAt: at(-20 * DAY_MS),
+            status: "completed",
+          });
+          fixture.setThreads([running, candidateB]);
+          fixture.setStoredWorktreePaths([alias, scratchB]);
+          let retargeted = false;
+          fixture.setTaskFolders({
+            find: (candidatePath) =>
+              Effect.gen(function* () {
+                if (!retargeted && candidatePath === scratchB) {
+                  retargeted = true;
+                  yield* fixture.fs.rename(destination, `${outside}/moved`);
+                  yield* fixture.fs.symlink(`${scratchB}/src`, destination);
+                }
+                return null;
+              }).pipe(Effect.orDie),
+            remove: () => Effect.succeed({ removed: [], kept: [] }),
+          });
+          const report = yield* fixture.service.runNow;
+          expect(report.entries.find((entry) => entry.threadId === "thread-b")).toMatchObject({
+            outcome: "kept",
+            reason: "Shared by 2 threads",
+          });
+          expect(yield* fixture.fs.exists(`${scratchB}/data.bin`)).toBe(true);
+        }),
+      ),
+  );
+  it.effect(
+    "refuses to remove a scratch folder when its parent symlink is retargeted before final removal",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          const vol1Scratch = `${fixture.config.baseDir}/vol1/scratch`;
+          const vol2Docs = `${fixture.config.baseDir}/vol2/documents`;
+          const scratchLink = `${fixture.config.baseDir}/scratch`;
+          const scratchB = `${scratchLink}/target-b`;
+          yield* fixture.fs.makeDirectory(`${vol1Scratch}/target-b`, { recursive: true });
+          yield* fixture.fs.writeFileString(`${vol1Scratch}/target-b/old.bin`, "x".repeat(4096));
+          yield* fixture.fs.makeDirectory(`${vol2Docs}/target-b`, { recursive: true });
+          yield* fixture.fs.writeFileString(`${vol2Docs}/target-b/important.txt`, "keep me");
+          yield* fixture.fs.symlink(vol1Scratch, scratchLink);
+          fixture.setProjectRoots([scratchLink]);
+          fixture.setPolicy("tracked-changes");
+          const candidateB = shell({
+            id: ThreadId.make("thread-b"),
+            worktreePath: scratchB,
+            settledAt: at(-20 * DAY_MS),
+            status: "completed",
+          });
+          fixture.setThreads([candidateB]);
+          fixture.setStoredWorktreePaths([scratchB]);
+          fixture.setOpenSessionCwd(scratchB);
+          fixture.setSessionLive(false);
+          let liveChecks = 0;
+          // Retarget scratch parent symlink during the leased live check, right before fs.remove.
+          fixture.setOnLiveCheck(
+            Effect.gen(function* () {
+              liveChecks += 1;
+              if (liveChecks !== 2) return;
+              yield* fixture.fs.remove(scratchLink);
+              yield* fixture.fs.symlink(vol2Docs, scratchLink);
+            }).pipe(Effect.orDie),
+          );
+          const report = yield* fixture.service.runNow;
+          expect(report.entries.find((entry) => entry.threadId === "thread-b")).toMatchObject({
+            outcome: "kept",
+            reason: "Thread activity or shared worktree changed since check",
+          });
+          expect(yield* fixture.fs.exists(`${vol2Docs}/target-b/important.txt`)).toBe(true);
+          expect(yield* fixture.fs.exists(`${vol1Scratch}/target-b/old.bin`)).toBe(true);
+        }),
+      ),
+  );
+  it.effect(
     "keeps a scratch folder when a project root symlink is retargeted into it before final removal",
     () =>
       runCleanupTest(

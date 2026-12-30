@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
+import { toggleUsageEnvironment } from "@t3tools/shared/usageEnvironmentSelection";
 
 const a = EnvironmentId.make("a");
 const b = EnvironmentId.make("b");

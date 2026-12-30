@@ -32,18 +32,29 @@ export function persistPullRequestStats(): QueryPersistence<PullRequestListStats
     save: Effect.fn("pullRequestStatsPersistence.save")(
       function* (environmentId, key, result) {
         const [, input] = yield* Schema.decodeEffect(requestKey)(key);
-        yield* Effect.forEach(result.stats, (stat) => {
-          const ref = input.refs.find(
-            (ref) =>
-              ref.projectId === stat.projectId &&
-              (stat.host === undefined ||
-                ref.host === undefined ||
-                ref.host.toLowerCase() === stat.host) &&
-              ref.repository === stat.repository &&
-              ref.number === stat.number,
-          );
-          return ref ? row.save(environmentId, statKey(ref), stat) : Effect.void;
-        });
+        const refsByKey = new Map<string, Array<PullRequestRef>>();
+        for (const ref of input.refs) {
+          const bucketKey = `${ref.projectId}\0${ref.repository}\0${ref.number}`;
+          const bucket = refsByKey.get(bucketKey);
+          if (bucket === undefined) refsByKey.set(bucketKey, [ref]);
+          else bucket.push(ref);
+        }
+        yield* Effect.forEach(
+          result.stats,
+          (stat) => {
+            const candidates = refsByKey.get(
+              `${stat.projectId}\0${stat.repository}\0${stat.number}`,
+            );
+            const ref = candidates?.find(
+              (candidate) =>
+                stat.host === undefined ||
+                candidate.host === undefined ||
+                candidate.host.toLowerCase() === stat.host,
+            );
+            return ref ? row.save(environmentId, statKey(ref), stat) : Effect.void;
+          },
+          { concurrency: "unbounded" },
+        );
       },
       (effect, _environmentId, _key, _result) => effect.pipe(Effect.ignore),
     ),

@@ -9,13 +9,13 @@ import {
   type NativeReviewDiffHighlightChunk,
 } from "../diffs/nativeReviewDiffHighlighter";
 import type { NativeReviewDiffRow } from "../diffs/nativeReviewDiffSurface";
-import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
+import type { NativeReviewDiffFile } from "@t3tools/client-runtime/native-review-diff-types";
 import { diffHighlightTraceId, traceDiffHighlight } from "../diffs/nativeReviewDiffTrace";
 
 import {
   createReviewDiffHighlightScheduler,
   type NativeReviewVisibleRange,
-} from "./reviewDiffHighlightScheduler";
+} from "@t3tools/client-runtime/mobile-review-diff-highlight-scheduler";
 
 function createEmptyTokenPatch(resetKey: string): string {
   return JSON.stringify({ resetKey, tokensByRowId: {} });

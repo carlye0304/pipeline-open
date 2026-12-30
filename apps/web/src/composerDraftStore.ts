@@ -74,9 +74,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Option from "effect/Option";
-import type {
-  EnvironmentShellState,
-  EnvironmentThreadShell,
+import {
+  createSnapshotThreadLookup,
+  type EnvironmentShellState,
+  type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
   type AttachmentAddition,
@@ -4983,6 +4984,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
     input.registry.set(draftsAtom, state),
   );
   const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
+  const findSnapshotThread = createSnapshotThreadLookup();
   const matchesAtom = Atom.make((get) => {
     const state = get(draftsAtom);
     const threadKeys = get(threadKeysAtom);
@@ -5000,8 +5002,9 @@ export function subscribeComposerDraftModelReconciliation(input: {
       // Status and selection must come from the same emission; derived atoms can update apart.
       const shell = AsyncResult.getOrElse(get(input.shellStateAtom(ref.environmentId)), () => null);
       if (shell?.status !== "live") continue;
-      const authoritativeThread = Option.getOrNull(shell.snapshot)?.threads.find(
-        (candidate) => candidate.id === ref.threadId,
+      const authoritativeThread = findSnapshotThread(
+        Option.getOrNull(shell.snapshot)?.threads,
+        ref.threadId,
       );
       if (
         authoritativeThread &&

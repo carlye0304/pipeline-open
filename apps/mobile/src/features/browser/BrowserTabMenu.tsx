@@ -19,7 +19,7 @@ import { Menu } from "../../components/ui/Menu";
 import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { browserTabUrl, loopbackUrlForDevice } from "./browserTabs";
+import { browserTabUrl, loopbackUrlForDevice } from "@t3tools/client-runtime/mobile-browser-tabs";
 import { useOpenLocalPreview } from "./useOpenLocalPreview";
 
 const APPEARANCES = [

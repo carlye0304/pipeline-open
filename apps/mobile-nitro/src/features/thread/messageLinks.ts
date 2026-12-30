@@ -12,7 +12,7 @@ import {
 } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref, type WorkflowRunLink } from "@t3tools/shared/workflowRunLinks";
 
-import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
+import { loopbackUrlForDevice } from "@t3tools/client-runtime/mobile-browser-tabs";
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const EXTERNAL_URL = /^(?:mailto|tel):/i;

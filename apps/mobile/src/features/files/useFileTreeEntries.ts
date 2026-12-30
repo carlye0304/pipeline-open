@@ -348,40 +348,93 @@ export function useFileTreeEntries(input: {
   })();
 
   if (rootData) {
+    const addPathPrefixes = (target: Set<string>, fullPath: string) => {
+      if (target.has(fullPath)) return;
+      target.add(fullPath);
+      let slash = fullPath.lastIndexOf("/");
+      while (slash !== -1) {
+        const prefix = fullPath.slice(0, slash);
+        if (target.has(prefix)) break;
+        target.add(prefix);
+        slash = fullPath.lastIndexOf("/", slash - 1);
+      }
+    };
+    const listingEntryMaps = new Map<
+      string,
+      ReadonlyMap<string, (typeof rootData.entries)[number]> | null
+    >();
+    const listingEntry = (parent: string, child: string) => {
+      let map = listingEntryMaps.get(parent);
+      if (map === undefined) {
+        const listing = parent === "" ? rootData.entries : directories.entries.get(parent);
+        if (listing === undefined) {
+          map = null;
+        } else {
+          const built = new Map<string, (typeof rootData.entries)[number]>();
+          for (const item of listing) {
+            if (!built.has(item.path)) built.set(item.path, item);
+          }
+          map = built;
+        }
+        listingEntryMaps.set(parent, map);
+      }
+      return map === null ? undefined : { hasListing: true as const, entry: map.get(child) };
+    };
+    let discoveryPrefixes: Set<string> | null = null;
+    const hasDiscoveryAtOrUnder = (prefix: string) => {
+      if (discoveryPrefixes === null) {
+        discoveryPrefixes = new Set<string>();
+        for (const discoveredPath of directories.discoveries.keys()) {
+          addPathPrefixes(discoveryPrefixes, discoveredPath);
+        }
+      }
+      return discoveryPrefixes.has(prefix);
+    };
+    let searchPrefixes: Set<string> | null = null;
+    const hasSearchAtOrUnder = (prefix: string) => {
+      if (searchPrefixes === null) {
+        searchPrefixes = new Set<string>();
+        for (const item of searchData?.entries ?? []) {
+          addPathPrefixes(searchPrefixes, item.path);
+        }
+      }
+      return searchPrefixes.has(prefix);
+    };
     const deleted = (path: string, directory = false) => {
-      const parts = path.split("/");
-      for (let index = 0; index < parts.length; index++) {
-        const parent = parts.slice(0, index).join("/");
-        const listing = index === 0 ? rootData.entries : directories.entries.get(parent);
-        const child = parts.slice(0, index + 1).join("/");
+      let depth = 0;
+      let start = 0;
+      while (start <= path.length) {
+        const slash = path.indexOf("/", start);
+        const end = slash === -1 ? path.length : slash;
+        const parent = depth === 0 ? "" : path.slice(0, start - 1);
+        const child = path.slice(0, end);
         const complete =
-          index === 0 ? !rootData.truncated : directories.completeDirectories.has(parent);
-        const entry = listing?.find((item) => item.path === child);
-        if (complete && listing && !entry) {
+          depth === 0 ? !rootData.truncated : directories.completeDirectories.has(parent);
+        const lookup = listingEntry(parent, child);
+        const entry = lookup?.entry;
+        if (complete && lookup !== undefined && !entry) {
           const listingCompletedAt =
-            index === 0 && directories.rootListing !== rootListing
+            depth === 0 && directories.rootListing !== rootListing
               ? rootListing?.timestamp
               : directories.listingCompletedAt.get(parent);
           // Cached queries keep their completion time across query switches.
           // Equal-millisecond responses cannot prove a path postdates the listing.
           const retained =
-            !(index === 0 && directories.rootListing !== rootListing) &&
-            [...directories.discoveries.keys()].some(
-              (path) => path === child || path.startsWith(`${child}/`),
-            );
+            !(depth === 0 && directories.rootListing !== rootListing) &&
+            hasDiscoveryAtOrUnder(child);
           const discovered =
             retained ||
             (searching &&
               query === debouncedQuery &&
               searchResult !== null &&
               searchResult.timestamp > (listingCompletedAt ?? -Infinity) &&
-              searchData?.entries.some(
-                (item) => item.path === child || item.path.startsWith(`${child}/`),
-              ));
+              hasSearchAtOrUnder(child));
           if (!discovered) return true;
         }
-        if (entry && (directory || index < parts.length - 1) && entry.kind !== "directory")
-          return true;
+        if (entry && (directory || slash !== -1) && entry.kind !== "directory") return true;
+        if (slash === -1) break;
+        start = slash + 1;
+        depth += 1;
       }
       return false;
     };
@@ -394,16 +447,12 @@ export function useFileTreeEntries(input: {
         }
       }
       if (searching && query === debouncedQuery && searchResult !== null) {
-        const ownedPaths = [
-          ...current.entries.keys(),
-          ...current.expandedPaths,
-          current.selectedPath,
-        ];
+        const ownedPrefixes = new Set<string>();
+        for (const ownedPath of current.entries.keys()) addPathPrefixes(ownedPrefixes, ownedPath);
+        for (const ownedPath of current.expandedPaths) addPathPrefixes(ownedPrefixes, ownedPath);
+        if (current.selectedPath !== null) addPathPrefixes(ownedPrefixes, current.selectedPath);
         for (const entry of searchData?.entries ?? []) {
-          if (
-            ownedPaths.some((path) => path === entry.path || path?.startsWith(`${entry.path}/`)) &&
-            !deleted(entry.path, entry.kind === "directory")
-          )
+          if (ownedPrefixes.has(entry.path) && !deleted(entry.path, entry.kind === "directory"))
             discoveries.set(entry.path, entry);
         }
       }

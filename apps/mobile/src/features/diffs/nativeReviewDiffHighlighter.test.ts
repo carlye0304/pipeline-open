@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { highlightCode } from "../../lib/highlights";
 
 import type { NativeReviewDiffRow } from "./nativeReviewDiffSurface";
-import type { NativeReviewDiffFile } from "./nativeReviewDiffTypes";
+import type { NativeReviewDiffFile } from "@t3tools/client-runtime/native-review-diff-types";
 import { highlightNativeReviewDiffVisibleRows } from "./nativeReviewDiffHighlighter";
 
 const tokenization = vi.hoisted(() => ({

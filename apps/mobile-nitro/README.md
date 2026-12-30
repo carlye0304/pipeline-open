@@ -28,10 +28,10 @@ Native modules in `Modules/`:
   transcription fallback yet, and pool simulators cannot record (the host has no microphone).
 - `T3Clerk`: clerk-ios 1.8.1, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
-- `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
+- `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, which Nitro UI does not expose directly.
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
   registry) in a navigation controller page sheet with a native search field;
-  the model picker reuses one such root. alpha.17's stack only pushes, so the routes `apps/mobile`
+  the model picker reuses one such root. Nitro UI's stack only pushes, so the routes `apps/mobile`
   presents as sheets or modals go through `src/navigation/createSheetSplitNavigator.tsx`: our patch
   exports the library's stack parts, and each presented route, with the cards pushed after it,
   renders its own native stack inside a `ModalScreen`. React detaches that host's ref before it
@@ -46,7 +46,7 @@ Native modules in `Modules/`:
   frame reaches the native bridge, so the MCP relay page (`features/thread/McpApp.tsx`) keeps
   `apps/mobile`'s sandboxed-iframe and secret-envelope model unchanged. Android is a stub.
 - `T3Markdown`: the renderer from the enriched-markdown fork that `apps/mobile` uses, as a Nitro
-  view. `scripts/vendor.sh` extracts the fork's iOS and C++ sources from
+  view. `Modules/T3Markdown/scripts/vendor.sh` extracts the fork's iOS and C++ sources from
   `apps/mobile/deps/*.tgz` into the module's ignored `vendor/` (it is not a pnpm dependency
   because it peers on `react-native`), then fetches the pinned tree-sitter runtime and grammars
   for syntax highlighting with the fork's `vendor-grammars.mjs`; run it before `nitro-ui
@@ -136,7 +136,7 @@ the only place JS errors show up, so it is the way to debug a device that does n
 - `src/platform/globals.ts` must stay the first import. It installs the Nitro runtime, `crypto`
   and `FormData`, and it captures `fetch`. The dev bundle is one unwrapped script, so
   `effect/http`'s top-level `fetch` export overwrites `globalThis.fetch` when it loads.
-- Alpha.17's layout sizes a `ScrollView`'s content (and each auto-height container in it) to the
+- Nitro UI's layout sizes a `ScrollView`'s content (and each auto-height container in it) to the
   screen's height, so long content overflows a screen-tall scroll range and rows past it can't be
   reached or tapped. Use `src/ui/ScrollPage.tsx`, which stacks a page's blocks in a `List`, whose
   cells are measured unbounded. Short pages can keep `ScrollView`.

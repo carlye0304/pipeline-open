@@ -3878,15 +3878,56 @@ export function buildThreadFeed(
     for (const entry of entries) {
       if (entry.type === "message") retainedMessageIds.add(entry.id);
     }
+    const anchoredToInsert: Array<ReturnType<typeof appendLocalMessage>> = [];
     for (const message of anchoredMessages) {
       if (retainedMessageIds.has(message.id)) continue;
       retainedMessageIds.add(message.id);
-      const entry = appendLocalMessage(message);
-      const insertionIndex = entries.findIndex(
-        (candidate) => candidate.createdAt > message.createdAt,
-      );
-      if (insertionIndex === -1) entries.push(entry);
-      else entries.splice(insertionIndex, 0, entry);
+      anchoredToInsert.push(appendLocalMessage(message));
+    }
+    if (anchoredToInsert.length > 0) {
+      if (entries.length === 0) {
+        anchoredToInsert.sort((a, b) =>
+          a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0,
+        );
+        entries.push(...anchoredToInsert);
+      } else {
+        const prefixMax = new Array<string>(entries.length);
+        let maxSoFar = entries[0]!.createdAt;
+        prefixMax[0] = maxSoFar;
+        for (let i = 1; i < entries.length; i += 1) {
+          const current = entries[i]!.createdAt;
+          if (current > maxSoFar) maxSoFar = current;
+          prefixMax[i] = maxSoFar;
+        }
+        const buckets = new Map<number, Array<ReturnType<typeof appendLocalMessage>>>();
+        for (const entry of anchoredToInsert) {
+          let lo = 0;
+          let hi = prefixMax.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (prefixMax[mid]! > entry.createdAt) hi = mid;
+            else lo = mid + 1;
+          }
+          const bucket = buckets.get(lo);
+          if (bucket === undefined) buckets.set(lo, [entry]);
+          else bucket.push(entry);
+        }
+        const merged: Array<(typeof entries)[number]> = [];
+        for (let i = 0; i <= entries.length; i += 1) {
+          const bucket = buckets.get(i);
+          if (bucket !== undefined) {
+            if (bucket.length > 1) {
+              bucket.sort((a, b) =>
+                a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0,
+              );
+            }
+            for (const item of bucket) merged.push(item);
+          }
+          if (i < entries.length) merged.push(entries[i]!);
+        }
+        entries.length = 0;
+        for (const item of merged) entries.push(item);
+      }
     }
   }
   const grouped = groupAdjacentActivities(

@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { buildFileTree, flattenFileTree } from "./fileTree";
+import { buildFileTree, flattenFileTree } from "@t3tools/shared/mobileFileTree";
 
 it("prunes unmatched subtrees without losing adjacent rows or their depths", () => {
   const nodes = buildFileTree([

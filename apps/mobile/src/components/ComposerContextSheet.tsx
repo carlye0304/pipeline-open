@@ -33,7 +33,7 @@ import { ComposerContextAttachment } from "./ComposerContextAttachment";
 import { AppText as Text } from "./ui/AppText";
 import { Sheet } from "./ui/Sheet";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
-import { getMobileTerminalTheme } from "../features/terminal/terminalTheme";
+import { getMobileTerminalTheme } from "@t3tools/shared/mobileTerminalTheme";
 
 function ContextField(props: {
   label: string;
