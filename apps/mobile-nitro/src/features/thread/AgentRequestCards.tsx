@@ -58,7 +58,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { bwsClient, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -233,7 +233,15 @@ function PendingSecretRequest(props: {
       (candidate) =>
         candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
     ) ?? null;
-  const [reference, setReference] = useState("");
+  const [selection, setReference] = useState<string>();
+  const match = useAtomValue(
+    bwsClient.match(
+      props.environmentId,
+      source?.kind === "bws" && selection === undefined ? source.id : undefined,
+      item.label,
+    ),
+  );
+  const reference = selection ?? match?.reference ?? "";
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
@@ -385,7 +393,7 @@ function PendingSecretRequest(props: {
               disabled={submitting}
               onPress={() => {
                 setSourceId(candidate.id);
-                setReference("");
+                setReference(undefined);
                 setError(null);
               }}
             />
@@ -394,6 +402,11 @@ function PendingSecretRequest(props: {
       ) : null}
       {source === null ? null : source.kind === "bws" ? (
         <BwsKeyPicker
+          matching={match === undefined}
+          selectedNote={match?.note}
+          onCreated={(next) =>
+            void guarded(() => send({ type: "reference", source, reference: next }))
+          }
           key={source.id}
           environmentId={props.environmentId}
           provider={source.id}
@@ -426,15 +439,15 @@ function PendingSecretRequest(props: {
           disabled={submitting}
           onPress={() => void enterValues()}
         />
-      ) : (
+      ) : source.kind !== "bws" || reference ? (
         <Button
-          label={m(msg("Save securely"))}
+          label={source.kind === "bws" ? m(msg("Use secret")) : m(msg("Save securely"))}
           tone="primary"
           fullWidth
           disabled={submitting || reference.trim().length === 0}
           onPress={() => void saveReference()}
         />
-      )}
+      ) : null}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View
           layout={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}

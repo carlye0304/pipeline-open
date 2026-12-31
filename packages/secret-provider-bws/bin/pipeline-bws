@@ -1,0 +1,57 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["bitwarden-sdk==2.1.0"]
+# ///
+"""Bitwarden US cloud adapter. Only Pipeline's create operation takes private input."""
+import json
+import os
+import re
+import sys
+from uuid import UUID
+
+
+def main():
+    from bitwarden_sdk import BitwardenClient
+
+    args = sys.argv[1:]
+    binary = os.environ.get("PIPELINE_BWS_CLI", "bws")
+    if args[:2] == ["secret", "list"]:
+        if len(args) not in (4, 5) or args[-2:] != ["--output", "json"]:
+            return 64
+        if len(args) == 5:
+            args[2] = str(UUID(args[2]))
+    elif args == ["pipeline-projects"]:
+        args = ["project", "list", "--output", "json"]
+    elif args == ["pipeline-create"]:
+        request = json.load(sys.stdin)
+        project_id = UUID(request["projectId"])
+        client = BitwardenClient()
+        client.auth().login_access_token(os.environ["BWS_ACCESS_TOKEN"])
+        project = client.projects().get(str(project_id)).data
+        if project.id != project_id:
+            return 1
+        try:
+            created = client.secrets().create(
+                project.organization_id, request["key"], request["value"], request["note"], [project_id]
+            ).data
+        except Exception as error:
+            # Bitwarden also returns 404 for denied creation on a readable project.
+            # The SDK embeds the HTTP status and response body in a single exception.
+            status = str(error).split("{", 1)[0]
+            if re.search(r"\b(?:403|404)\b", status):
+                return os.EX_NOPERM
+            raise
+        print(json.dumps({"id": str(created.id), "key": created.key, "projectId": str(created.project_id)}))
+        return 0
+    else:
+        return 64
+    os.execvp(binary, [binary, "--server-url", "https://vault.bitwarden.com", *args])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:
+        # SDK diagnostics can contain the request. Never forward them.
+        sys.exit(1)

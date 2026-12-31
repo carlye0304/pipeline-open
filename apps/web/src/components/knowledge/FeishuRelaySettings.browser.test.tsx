@@ -1,7 +1,7 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import * as Atom from "effect/reactivity/Atom";
@@ -53,6 +53,7 @@ it("saves a BWS reference and refuses to send a pasted bearer value", async () =
   const token = screen.getByRole("combobox", { name: "Relay token reference" });
   await userEvent.clear(token);
   await userEvent.type(token, "relay-token-value");
+  await userEvent.keyboard("{Escape}");
   await userEvent.click(screen.getByRole("button", { name: "Save relay settings" }));
   expect(save).not.toHaveBeenCalled();
   await expect
@@ -61,8 +62,8 @@ it("saves a BWS reference and refuses to send a pasted bearer value", async () =
 
   await userEvent.clear(token);
   await userEvent.type(token, "bws://PIPELINE_RELAY_TOKEN");
-  await screen.getByRole("option", { name: /PIPELINE_RELAY_TOKEN/ }).click();
-  await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
+  await page.getByRole("option", { name: /PIPELINE_RELAY_TOKEN/ }).click();
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("switch", { name: "Reply in Feishu Topics" }));
   await userEvent.click(screen.getByRole("button", { name: "Save relay settings" }));
   expect(save).toHaveBeenCalledExactlyOnceWith(

@@ -1,4 +1,5 @@
 import {
+  bwsMessageName,
   configuredSecretSources,
   defaultSecretSource,
   bwsReferencePrivacyNote,
@@ -16,7 +17,7 @@ import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
+import { EyeIcon, EyeOffIcon, LockKeyholeIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -35,7 +36,7 @@ import { InputGroup, InputGroupAddon } from "../ui/input-group";
 import { Label } from "../ui/label";
 import { SecretInput } from "../settings/SecretInput";
 import { BwsKeyPicker } from "../settings/BwsKeyPicker";
-import { SecretSourceSelect } from "../settings/SecretSourceInput";
+import { ChatSecretSourceTabs, SecretSourceSelect } from "../settings/SecretSourceInput";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -92,18 +93,22 @@ export function AddSecretDialog(props: {
     (source === null ? trimmedValue !== "" : reference.trim() !== "") &&
     trimmedName !== "" &&
     problem === null;
+  const selectSource = (next: SecretProviderId | null) => {
+    if (next === (source?.id ?? null)) return;
+    setSourceId(next);
+    setRevealed(false);
+    setReference("");
+    setReferenceError(null);
+    if (!nameEdited) setName(next === null ? (detectPastedSecret(value)?.name ?? "") : "");
+  };
+  const bitwarden = sources.length === 1 && sources[0]?.kind === "bws" ? sources[0] : null;
   const sourceSelect =
-    sources.length > 0 ? (
+    sources.length > 0 && !bitwarden ? (
       <SecretSourceSelect
         value={source?.id ?? null}
         sources={sources}
         label={gt({ context: "noun, the secret's value" })`Value`}
-        onValueChange={(next) => {
-          setSourceId(next);
-          setRevealed(false);
-          setReference("");
-          setReferenceError(null);
-        }}
+        onValueChange={selectSource}
       />
     ) : null;
   const submit = () => {
@@ -128,23 +133,26 @@ export function AddSecretDialog(props: {
           <DialogTitle>
             <T>Add a secret</T>
           </DialogTitle>
-          <DialogDescription>
-            {source?.kind === "bws"
-              ? bwsReferencePrivacyNote(messages)
-              : secretRequestPrivacyNote({ delivery: "file" }, messages)}
-          </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <form
             id={formId}
-            className="grid gap-3"
+            className="grid min-w-0 gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               submit();
             }}
           >
-            <div className="grid gap-1.5">
-              <Label htmlFor={`${formId}-value`}>
+            {bitwarden ? (
+              <ChatSecretSourceTabs
+                bitwarden={bitwarden}
+                source={source}
+                label={gt({ context: "noun, the secret's value" })`Value`}
+                selectSource={selectSource}
+              />
+            ) : null}
+            <div className="grid min-w-0 gap-1.5">
+              <Label className={bitwarden ? "sr-only" : undefined} htmlFor={`${formId}-value`}>
                 <T>Value</T>
               </Label>
               <div className="flex min-w-0 items-center gap-1.5">
@@ -184,8 +192,12 @@ export function AddSecretDialog(props: {
                     </InputGroup>
                   ) : source.kind === "bws" ? (
                     <BwsKeyPicker
+                      autoFocus
                       leadingAddon={sourceSelect}
-                      onClear={() => setReference("")}
+                      onClear={() => {
+                        setReference("");
+                        if (!nameEdited) setName("");
+                      }}
                       key={source.id}
                       id={`${formId}-value`}
                       label={gt`Bitwarden key`}
@@ -196,7 +208,7 @@ export function AddSecretDialog(props: {
                       onSelect={(next, key) => {
                         setReference(next);
                         setReferenceError(null);
-                        if (!nameEdited) setName(key);
+                        if (!nameEdited) setName(bwsMessageName(key, props.takenNames));
                       }}
                     />
                   ) : (
@@ -226,41 +238,55 @@ export function AddSecretDialog(props: {
                 </p>
               ) : null}
             </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor={`${formId}-name`}>
-                <T>Name</T>
-              </Label>
-              <Input
-                id={`${formId}-name`}
-                font="mono"
-                placeholder={EXAMPLE_KEY_NAME}
-                autoComplete="off"
-                spellCheck={false}
-                value={name}
-                onChange={(event) => {
-                  setName(event.currentTarget.value);
-                  setNameEdited(true);
-                }}
-              />
-              {problem === "taken" ? (
-                <p className="text-sm text-warning-foreground">
-                  <T>This message already has a key with that name.</T>
-                </p>
-              ) : problem === "invalid" ? (
-                <p className="text-sm text-muted-foreground">
-                  <T>Use letters, digits and underscores, starting with a letter or underscore.</T>
-                </p>
-              ) : null}
-            </div>
+            {source?.kind !== "bws" || reference ? (
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor={`${formId}-name`}>
+                  <T>Name</T>
+                </Label>
+                <Input
+                  id={`${formId}-name`}
+                  font="mono"
+                  placeholder={EXAMPLE_KEY_NAME}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.currentTarget.value);
+                    setNameEdited(true);
+                  }}
+                />
+                {problem === "taken" ? (
+                  <p className="text-sm text-warning-foreground">
+                    <T>This message already has a key with that name.</T>
+                  </p>
+                ) : problem === "invalid" ? (
+                  <p className="text-sm text-muted-foreground">
+                    <T>
+                      Use letters, digits and underscores, starting with a letter or underscore.
+                    </T>
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            <DialogDescription>
+              <span className="flex items-start gap-2 text-xs leading-4">
+                <LockKeyholeIcon aria-hidden className="mt-px size-3.5 shrink-0" />
+                {source?.kind === "bws"
+                  ? bwsReferencePrivacyNote(messages)
+                  : secretRequestPrivacyNote({ delivery: "file" }, messages)}
+              </span>
+            </DialogDescription>
           </form>
         </DialogPanel>
-        <DialogFooter>
+        <DialogFooter variant="bare">
           <Button type="button" variant="ghost" onClick={props.close}>
             <T>Cancel</T>
           </Button>
-          <Button type="submit" form={formId} disabled={!canAdd}>
-            <T>Add to message</T>
-          </Button>
+          {source?.kind !== "bws" || reference ? (
+            <Button type="submit" form={formId} disabled={!canAdd}>
+              <T>Add to message</T>
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

@@ -43,7 +43,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } fr
 import { flushSync } from "react-dom";
 import { textDirection } from "~/textDirection";
 
-import { serverEnvironment } from "../../state/server";
+import { bwsClient, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -51,7 +51,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BwsKeyPicker } from "../settings/BwsKeyPicker";
-import { SecretSourceSelect } from "../settings/SecretSourceInput";
+import { ChatSecretSourceTabs, SecretSourceSelect } from "../settings/SecretSourceInput";
 import { WorkLogRow } from "./WorkLog";
 
 export function SecretRequestCard(props: {
@@ -172,7 +172,15 @@ function PendingSecretRequestForm(props: {
         candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
     ) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
-  const [reference, setReference] = useState("");
+  const [selection, setReference] = useState<string>();
+  const match = useAtomValue(
+    bwsClient.match(
+      props.environmentId,
+      source?.kind === "bws" && selection === undefined ? source.id : undefined,
+      item.label,
+    ),
+  );
+  const reference = selection ?? match?.reference ?? "";
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
@@ -258,18 +266,21 @@ function PendingSecretRequestForm(props: {
       ? bwsReferencePrivacyNote(messages)
       : secretRequestPrivacyNote(item, messages);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
+  const bitwarden = sources.length === 1 && sources[0]?.kind === "bws" ? sources[0] : null;
+  const selectSource = (next: SecretProviderId | null) => {
+    if (next === (source?.id ?? null)) return;
+    setSourceId(next);
+    setReference(undefined);
+    setError(null);
+  };
   const sourceSelect =
-    sources.length > 0 ? (
+    sources.length > 0 && !bitwarden ? (
       <SecretSourceSelect
         value={source?.id ?? null}
         sources={sources}
         label={item.label}
         disabled={submitting}
-        onValueChange={(next) => {
-          setSourceId(next);
-          setReference("");
-          setError(null);
-        }}
+        onValueChange={selectSource}
       />
     ) : null;
   const field = (input: SecretRequestInput, index: number) => (
@@ -369,6 +380,15 @@ function PendingSecretRequestForm(props: {
             {reason.after}
           </p>
         ) : null}
+        {bitwarden ? (
+          <ChatSecretSourceTabs
+            bitwarden={bitwarden}
+            source={source}
+            label={item.label}
+            selectSource={selectSource}
+            disabled={submitting}
+          />
+        ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {source?.kind === "bws" ? null : sourceSelect}
@@ -385,22 +405,30 @@ function PendingSecretRequestForm(props: {
               {source === null ? (
                 inputs.map(field)
               ) : source.kind === "bws" ? (
-                <BwsKeyPicker
-                  leadingAddon={sourceSelect}
-                  onClear={() => setReference("")}
-                  key={source.id}
-                  id={inputId(0)}
-                  label={item.label}
-                  environmentId={props.environmentId}
-                  provider={source.id}
-                  reference={reference}
-                  suggestion={item.label}
-                  disabled={submitting}
-                  onSelect={(next) => {
-                    setReference(next);
-                    setError(null);
-                  }}
-                />
+                match === undefined ? (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    <T>Loading Bitwarden keys…</T>
+                  </p>
+                ) : (
+                  <BwsKeyPicker
+                    onCreated={(next) => void send({ type: "reference", source, reference: next })}
+                    selectedNote={match?.note}
+                    leadingAddon={sourceSelect}
+                    onClear={() => setReference("")}
+                    key={source.id}
+                    id={inputId(0)}
+                    label={item.label}
+                    environmentId={props.environmentId}
+                    provider={source.id}
+                    reference={reference}
+                    suggestion={item.label}
+                    disabled={submitting}
+                    onSelect={(next) => {
+                      setReference(next);
+                      setError(null);
+                    }}
+                  />
+                )
               ) : (
                 <InputGroup>
                   {prefix !== null ? <SecretVariablePrefix prefix={prefix} /> : null}
@@ -427,9 +455,11 @@ function PendingSecretRequestForm(props: {
           )}
           {/* One group, so a narrow pane wraps both buttons together. */}
           <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-            <Button type="submit" disabled={submitting || !canSave}>
-              <T>Save securely</T>
-            </Button>
+            {source?.kind !== "bws" || reference ? (
+              <Button type="submit" disabled={submitting || !canSave}>
+                {source?.kind === "bws" ? <T>Use secret</T> : <T>Save securely</T>}
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="ghost-muted"

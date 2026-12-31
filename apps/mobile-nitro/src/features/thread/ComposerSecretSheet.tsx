@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  bwsMessageName,
   configuredSecretSources,
   defaultSecretSource,
   bwsReferencePrivacyNote,
@@ -128,6 +129,11 @@ function SheetContent(props: { readonly target: SheetTarget }) {
     ) ?? null;
   const [reference, setReference] = useState("");
   const filled = source === null ? hasValue : reference.trim() !== "";
+  const suggestName = (next: string) => {
+    if (nameEdited.current || next === name) return;
+    setName(next);
+    setNameField((revision) => revision + 1);
+  };
   // Both fields are uncontrolled and remount on a switch, so what they held is dropped with them.
   const selectSource = (id: SecretProviderId | null) => {
     if (id === (source?.id ?? null)) return;
@@ -135,6 +141,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
     value.current = "";
     setHasValue(false);
     setReference("");
+    suggestName("");
     setError(null);
   };
 
@@ -143,12 +150,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
     value.current = text.trim();
     setHasValue(value.current !== "");
     setError(null);
-    if (nameEdited.current) return;
-    const detected = detectPastedSecret(value.current)?.name ?? "";
-    if (detected !== name) {
-      setName(detected);
-      setNameField((revision) => revision + 1);
-    }
+    suggestName(detectPastedSecret(value.current)?.name ?? "");
   };
   const add = async () => {
     const typed = value.current;
@@ -247,9 +249,10 @@ function SheetContent(props: { readonly target: SheetTarget }) {
               reference={reference}
               suggestion={name}
               disabled={saving}
-              onSelect={(next) => {
+              onSelect={(next, key) => {
                 setReference(next);
                 setError(null);
+                suggestName(bwsMessageName(key, target.takenNames));
               }}
             />
           ) : (
@@ -267,19 +270,21 @@ function SheetContent(props: { readonly target: SheetTarget }) {
           )}
         </View>
       </GroupedSection>
-      <GroupedSection title={m(msg({ context: "the secret's variable name" })`Name`)}>
-        <View layout={{ padding: 12 }}>
-          <TextInput
-            key={nameField}
-            defaultValue={name}
-            placeholder={EXAMPLE_KEY_NAME}
-            onTextChanged={(change) => {
-              nameEdited.current = true;
-              setName(change.text.trim());
-            }}
-          />
-        </View>
-      </GroupedSection>
+      {source?.kind !== "bws" || reference ? (
+        <GroupedSection title={m(msg({ context: "the secret's variable name" })`Name`)}>
+          <View layout={{ padding: 12 }}>
+            <TextInput
+              key={nameField}
+              defaultValue={name}
+              placeholder={EXAMPLE_KEY_NAME}
+              onTextChanged={(change) => {
+                nameEdited.current = true;
+                setName(change.text.trim());
+              }}
+            />
+          </View>
+        </GroupedSection>
+      ) : null}
       {problem !== null || error !== null ? (
         <Text fontSize={13} lineHeight={18} color={error !== null ? theme.danger : theme.muted}>
           {error ??
@@ -290,13 +295,15 @@ function SheetContent(props: { readonly target: SheetTarget }) {
                 ))}
         </Text>
       ) : null}
-      <Button
-        label={m(msg("Add to message"))}
-        tone="primary"
-        fullWidth
-        disabled={!filled || name === "" || problem !== null || saving}
-        onPress={() => void add()}
-      />
+      {source?.kind !== "bws" || reference ? (
+        <Button
+          label={m(msg("Add to message"))}
+          tone="primary"
+          fullWidth
+          disabled={!filled || name === "" || problem !== null || saving}
+          onPress={() => void add()}
+        />
+      ) : null}
     </ScrollPage>
   );
 }

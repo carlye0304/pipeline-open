@@ -653,6 +653,13 @@ export function uniquePastedSecretName(name: string, taken: ReadonlySet<string>)
   return candidate;
 }
 
+/** Only the message alias needs to be an environment variable. Keep the vault key verbatim. */
+export function bwsMessageName(key: string, taken: readonly string[]) {
+  if (!key || detectPastedSecret(key)) return "";
+  const name = key.replace(/[.-]/g, "_").replace(/^\d/, "_$&").slice(0, 64);
+  return uniquePastedSecretName(name, new Set(taken));
+}
+
 /** What `secrets.storePasted` saves: a typed key, or one read through a secret provider. */
 export type PastedSecretSource =
   | { readonly value: string }

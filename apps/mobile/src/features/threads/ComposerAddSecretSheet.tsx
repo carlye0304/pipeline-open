@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  bwsMessageName,
   configuredSecretSources,
   defaultSecretSource,
   bwsReferencePrivacyNote,
@@ -89,6 +90,13 @@ export function ComposerAddSecretSheet(props: {
     trimmedName === "" ? null : pastedSecretNameProblem(trimmedName, props.takenNames);
 
   const filled = source === null ? value.trim() !== "" : reference.trim() !== "";
+  const selectSource = (next: SecretProviderId | null) => {
+    if (next === (source?.id ?? null)) return;
+    setSourceId(next);
+    setReference("");
+    setError(null);
+    if (!nameEdited) setName(next === null ? (detectPastedSecret(value)?.name ?? "") : "");
+  };
   const save = async (typed: string) => {
     const trimmed = typed.trim();
     if (inFlight.current || trimmedName === "" || problem !== null) return;
@@ -152,11 +160,7 @@ export function ComposerAddSecretSheet(props: {
                 size="small"
                 selected={source === null}
                 disabled={saving}
-                onPress={() => {
-                  setSourceId(null);
-                  setReference("");
-                  setError(null);
-                }}
+                onPress={() => selectSource(null)}
               />
               {sources.map((candidate) => (
                 <Chip
@@ -165,11 +169,7 @@ export function ComposerAddSecretSheet(props: {
                   size="small"
                   selected={candidate.id === source?.id}
                   disabled={saving}
-                  onPress={() => {
-                    setSourceId(candidate.id);
-                    setReference("");
-                    setError(null);
-                  }}
+                  onPress={() => selectSource(candidate.id)}
                 />
               ))}
             </View>
@@ -200,7 +200,7 @@ export function ComposerAddSecretSheet(props: {
               onSelect={(next, key) => {
                 setReference(next);
                 setError(null);
-                if (!nameEdited) setName(key);
+                if (!nameEdited) setName(bwsMessageName(key, props.takenNames));
               }}
             />
           ) : (
@@ -225,38 +225,40 @@ export function ComposerAddSecretSheet(props: {
             />
           )}
         </View>
-        <View className="gap-1.5">
-          <Text className="font-t3-medium text-sm text-foreground-muted">
-            {gt({ context: "the secret's variable name" })`Name`}
-          </Text>
-          <TextInput
-            accessibilityLabel={gt({ context: "the secret's variable name" })`Name`}
-            placeholder={EXAMPLE_KEY_NAME}
-            value={name}
-            onChangeText={(next) => {
-              setName(next);
-              setNameEdited(true);
-            }}
-            editable={!saving}
-            autoCorrect={false}
-            autoCapitalize="characters"
-            autoComplete="off"
-            textContentType="none"
-            importantForAutofill="no"
-            spellCheck={false}
-            returnKeyType="done"
-            onSubmitEditing={() => void save(value)}
-          />
-          {problem === "taken" ? (
-            <Text className="font-sans text-sm text-warning-foreground">
-              {gt`This message already has a key with that name.`}
+        {source?.kind !== "bws" || reference ? (
+          <View className="gap-1.5">
+            <Text className="font-t3-medium text-sm text-foreground-muted">
+              {gt({ context: "the secret's variable name" })`Name`}
             </Text>
-          ) : problem === "invalid" ? (
-            <Text className="font-sans text-sm text-foreground-muted">
-              {gt`Use letters, digits and underscores, starting with a letter or underscore.`}
-            </Text>
-          ) : null}
-        </View>
+            <TextInput
+              accessibilityLabel={gt({ context: "the secret's variable name" })`Name`}
+              placeholder={EXAMPLE_KEY_NAME}
+              value={name}
+              onChangeText={(next) => {
+                setName(next);
+                setNameEdited(true);
+              }}
+              editable={!saving}
+              autoCorrect={false}
+              autoCapitalize="characters"
+              autoComplete="off"
+              textContentType="none"
+              importantForAutofill="no"
+              spellCheck={false}
+              returnKeyType="done"
+              onSubmitEditing={() => void save(value)}
+            />
+            {problem === "taken" ? (
+              <Text className="font-sans text-sm text-warning-foreground">
+                {gt`This message already has a key with that name.`}
+              </Text>
+            ) : problem === "invalid" ? (
+              <Text className="font-sans text-sm text-foreground-muted">
+                {gt`Use letters, digits and underscores, starting with a letter or underscore.`}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
         {error !== null ? (
           <Text
             accessibilityRole="alert"
@@ -266,13 +268,15 @@ export function ComposerAddSecretSheet(props: {
             {error}
           </Text>
         ) : null}
-        <Button
-          label={gt`Add to message`}
-          tone="primary"
-          fullWidth
-          disabled={saving || !filled || trimmedName === "" || problem !== null}
-          onPress={() => void save(value)}
-        />
+        {source?.kind !== "bws" || reference ? (
+          <Button
+            label={gt`Add to message`}
+            tone="primary"
+            fullWidth
+            disabled={saving || !filled || trimmedName === "" || problem !== null}
+            onPress={() => void save(value)}
+          />
+        ) : null}
       </ScrollView>
     </Sheet>
   );

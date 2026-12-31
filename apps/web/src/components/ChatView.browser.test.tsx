@@ -2029,11 +2029,118 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
 
-it("attaches a newly verified Bitwarden key without sending its value or a file path", async () => {
+it.each([true, false])(
+  "answers a Bitwarden request only on confirmation (same key exists: %s)",
+  async (exists) => {
+    const thread = threadWithHistory("bws-request", 1);
+    const reply = thread.items[1]!;
+    const id = TurnItemId.make("bws-request-item");
+    const answers: unknown[] = [];
+    let writes = 0;
+    const key = "DEPLOY_TOKEN",
+      reference = "bws://DEPLOY_TOKEN";
+    using _environment = installFakeEnvironment(
+      [
+        {
+          ...thread,
+          items: [
+            thread.items[0]!,
+            {
+              id,
+              threadId: thread.id,
+              runId: reply.runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: null,
+              startedAt: reply.startedAt,
+              completedAt: null,
+              updatedAt: reply.updatedAt,
+              type: "secret_request",
+              label: key,
+              reason: "Needed for a preview deployment.",
+              secretStatus: "pending",
+            },
+          ],
+        },
+      ],
+      {
+        secretReferences: true,
+        settings: {
+          secretProviders: {
+            bws: { kind: "bws", label: "Bitwarden Secrets Manager (BWS)", config: {} },
+          },
+        },
+        httpResponse(request) {
+          const { pathname } = new URL(request.url);
+          if (pathname === "/api/pipeline/bws/keys")
+            return Response.json({
+              configured: true,
+              keys: [
+                { key: "OTHER", note: key, reference: "bws://OTHER" },
+                ...(exists ? [{ key, note: "Staging deploys", reference }] : []),
+              ],
+            });
+          if (pathname === "/api/pipeline/bws/projects")
+            return Response.json({
+              available: true,
+              projects: [{ id: "00000000-0000-4000-8000-000000000001", name: "Staging" }],
+            });
+          if (pathname === "/api/pipeline/bws/create") {
+            writes++;
+            if (writes === 1) return Response.json({ status: "write_denied" });
+            return Response.json({ status: "created", key, reference });
+          }
+        },
+      },
+    );
+    using _answer = answerRpc(WS_METHODS.secretsAnswerRequest, (input) => {
+      answers.push(input);
+      return Effect.void;
+    });
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    if (exists) {
+      await expect.element(page.getByText("Staging deploys")).toBeVisible();
+      expect(answers).toEqual([]);
+      await page.getByRole("button", { name: "Use secret" }).click();
+    } else {
+      await expect.element(page.getByRole("textbox", { name: "Bitwarden key" })).toHaveValue(key);
+      await userEvent.fill(page.getByPlaceholder("Paste the secret"), "fixture-value");
+      expect(answers).toEqual([]);
+      expect(writes).toBe(0);
+      await page.getByRole("button", { name: "Save and use" }).click();
+      await expect
+        .element(page.getByText(/Bitwarden denied creation.*Can read, write/))
+        .toBeVisible();
+      await expect.element(page.getByPlaceholder("Paste the secret")).toHaveValue("fixture-value");
+      expect(answers).toEqual([]);
+      expect(writes).toBe(1);
+      await page.getByRole("button", { name: "Save and use" }).click();
+    }
+    await vi.waitFor(() =>
+      expect(answers).toEqual([
+        {
+          threadId: thread.id,
+          turnItemId: id,
+          answer: { type: "reference", reference: { provider: "bws", reference } },
+        },
+      ]),
+    );
+    expect(writes).toBe(exists ? 0 : 2);
+  },
+);
+
+it("attaches a newly created Bitwarden key without sending its value or a file path", async () => {
   const thread = threadWithHistory("bitwarden", 1);
-  const verifiedKeys: unknown[] = [];
+  let keyReads = 0;
+  const createdKeys: unknown[] = [];
+  const projectId = "00000000-0000-4000-8000-000000000001";
   const attachedReferences: unknown[] = [];
-  const bwsReference = { provider: "bws", reference: "bws://NEW_KEY" };
+  const bwsReference = { provider: "bws", reference: "bws://NEW.KEY" };
   using _environment = installFakeEnvironment([thread], {
     secretReferences: true,
     settings: {
@@ -2044,6 +2151,7 @@ it("attaches a newly verified Bitwarden key without sending its value or a file 
     httpResponse(request) {
       const { pathname, searchParams } = new URL(request.url);
       if (pathname === "/api/pipeline/bws/keys") {
+        keyReads++;
         const q = searchParams.get("q")?.toLowerCase() ?? "";
         return Response.json({
           configured: true,
@@ -2052,10 +2160,17 @@ it("attaches a newly verified Bitwarden key without sending its value or a file 
             : [],
         });
       }
-      if (pathname === "/api/pipeline/bws/verify") {
+      if (pathname === "/api/pipeline/bws/projects") {
+        return Response.json({ available: true, projects: [{ id: projectId, name: "Preview" }] });
+      }
+      if (pathname === "/api/pipeline/bws/create") {
         return request.json().then((body: unknown) => {
-          verifiedKeys.push(body);
-          return Response.json({ exists: true, key: "NEW_KEY", reference: bwsReference.reference });
+          createdKeys.push(body);
+          return Response.json({
+            status: "created",
+            key: "NEW.KEY",
+            reference: bwsReference.reference,
+          });
         });
       }
     },
@@ -2069,15 +2184,26 @@ it("attaches a newly verified Bitwarden key without sending its value or a file 
   await page.getByRole("menuitem", { name: "Secret…" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a secret" });
   const search = dialog.getByRole("combobox", { name: "Bitwarden key" });
-  await userEvent.fill(search, "Billing");
-  await expect.element(dialog.getByText("Billing integration")).toBeVisible();
+  await expect.element(search).toHaveAttribute("aria-expanded", "false");
+  await userEvent.fill(search, "integration");
+  await expect.element(page.getByRole("option", { name: /Billing integration/ })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveAttribute("aria-expanded", "false");
+  await expect.element(dialog).toBeVisible();
   await expect
     .element(dialog.getByRole("button", { name: "Verify in BWS" }))
     .not.toBeInTheDocument();
-  await userEvent.fill(search, "NEW_KEY");
-  await expect.element(dialog.getByText(/Create NEW_KEY in Bitwarden/)).toBeVisible();
-  await dialog.getByRole("button", { name: "Verify in BWS" }).click();
-  await expect.element(dialog.getByText("bws://NEW_KEY")).toBeVisible();
+  await userEvent.fill(search, "NEW.KEY");
+  await expect.element(page.getByText("No matching Bitwarden keys.")).toBeVisible();
+  expect(keyReads).toBe(1);
+  await userEvent.keyboard("{Escape}");
+  await dialog.getByRole("button", { name: "New Bitwarden secret" }).click();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Bitwarden key" }))
+    .toHaveValue("NEW.KEY");
+  await userEvent.fill(dialog.getByPlaceholder("Paste the secret"), "fixture-value");
+  await dialog.getByRole("button", { name: "Save to Bitwarden" }).click();
+  await expect.element(dialog.getByText("bws://NEW.KEY")).toBeVisible();
   await expect.element(search).not.toBeInTheDocument();
   await expect.element(dialog.getByRole("listbox")).not.toBeInTheDocument();
   const name = dialog.getByRole("textbox", { name: "Name" });
@@ -2085,7 +2211,9 @@ it("attaches a newly verified Bitwarden key without sending its value or a file 
   (name.element() as HTMLInputElement).focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("NEW_KEY");
-  expect(verifiedKeys).toEqual([{ key: "NEW_KEY", provider: "bws" }]);
+  expect(createdKeys).toEqual([
+    { key: "NEW.KEY", provider: "bws", value: "fixture-value", note: "", projectId },
+  ]);
   expect(attachedReferences).toEqual([{ threadId: thread.id, reference: bwsReference }]);
 });
 

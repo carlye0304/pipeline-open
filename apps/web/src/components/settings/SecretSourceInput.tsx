@@ -10,7 +10,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { AlertTriangleIcon, CheckIcon, KeyRoundIcon, RefreshCwIcon, TypeIcon } from "lucide-react";
 import { useId, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 
@@ -21,6 +21,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Spinner } from "../ui/spinner";
 import { BwsKeyPicker } from "./BwsKeyPicker";
 import { SecretInput } from "./SecretInput";
@@ -63,6 +64,44 @@ function SourceLabel(props: {
       <props.icon className="size-3.5 shrink-0" />
       <span className="truncate">{props.label}</span>
     </span>
+  );
+}
+
+export function ChatSecretSourceTabs({
+  bitwarden,
+  source,
+  label,
+  selectSource,
+  disabled = false,
+}: {
+  bitwarden: Pick<SecretSource, "id" | "label">;
+  source: { id: SecretProviderId } | null;
+  label: string;
+  selectSource: (next: SecretProviderId | null) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <ToggleGroup
+      aria-label={label}
+      className="w-full"
+      size="sm"
+      disabled={disabled}
+      value={[source ? "bitwarden" : "manual"]}
+      onValueChange={([next]) => {
+        if (next) selectSource(next === "manual" ? null : bitwarden.id);
+      }}
+    >
+      <Toggle className="min-w-0 flex-1" value="manual">
+        <TypeIcon />
+        <T>Manual</T>
+      </Toggle>
+      <Toggle className="min-w-0 flex-1" value="bitwarden">
+        <KeyRoundIcon />
+        <SharedTooltipTrigger label={bitwarden.label} render={<span className="truncate" />}>
+          {bitwarden.label.replace(/ Secrets Manager \(BWS\)$/, "")}
+        </SharedTooltipTrigger>
+      </Toggle>
+    </ToggleGroup>
   );
 }
 

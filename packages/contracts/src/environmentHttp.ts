@@ -11,7 +11,16 @@ import {
   SpeechSynthesisTimings,
   SpeechSynthesisTimingsRequest,
 } from "./readAloud.ts";
-import { BwsKeysQuery, BwsKeysResult, BwsVerifyInput, BwsVerifyResult } from "./bws.ts";
+import {
+  BwsKeysQuery,
+  BwsKeysResult,
+  BwsVerifyInput,
+  BwsVerifyResult,
+  BwsProjectsQuery,
+  BwsProjectsResult,
+  BwsCreateInput,
+  BwsCreateResult,
+} from "./bws.ts";
 import * as Feishu from "./pipelineFeishu.ts";
 import * as Knowledge from "./pipelineKnowledge.ts";
 import * as ReadingPath from "./pipelineReadingPath.ts";
@@ -821,6 +830,18 @@ const bwsScopeErrors = [
 ] as const;
 
 class EnvironmentBwsHttpApi extends HttpApiGroup.make("bws").add(
+  HttpApiEndpoint.get("projects", "/api/pipeline/bws/projects", {
+    headers: OptionalBearerHeaders,
+    query: BwsProjectsQuery,
+    success: BwsProjectsResult,
+    error: bwsScopeErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("create", "/api/pipeline/bws/create", {
+    headers: OptionalBearerHeaders,
+    payload: BwsCreateInput,
+    success: BwsCreateResult,
+    error: bwsScopeErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
   HttpApiEndpoint.get("keys", "/api/pipeline/bws/keys", {
     headers: OptionalBearerHeaders,
     query: BwsKeysQuery,

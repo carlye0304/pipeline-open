@@ -1,4 +1,9 @@
 import {
+  BWS_KEYS_LIMIT,
+  BwsCreateInput,
+  BwsCreateResult,
+  BwsProjectsQuery,
+  BwsProjectsResult,
   BwsKeyName,
   BwsKeysQuery,
   BwsKeysResult,
@@ -8,6 +13,8 @@ import {
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
+  createBwsSecret,
+  listBwsProjects,
   listBwsSecretMetadata,
   verifyBwsSecretKey,
 } from "@t3tools/secret-provider-bws/server/driver";
@@ -22,7 +29,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as Settings from "../serverSettings.ts";
@@ -67,6 +76,12 @@ export class BwsBlindProxy extends Context.Service<
   BwsBlindProxy,
   {
     readonly list: (input: typeof BwsKeysQuery.Type) => Effect.Effect<typeof BwsKeysResult.Type>;
+    readonly projects: (
+      input: typeof BwsProjectsQuery.Type,
+    ) => Effect.Effect<typeof BwsProjectsResult.Type>;
+    readonly create: (
+      input: typeof BwsCreateInput.Type,
+    ) => Effect.Effect<typeof BwsCreateResult.Type>;
     readonly verify: (
       input: typeof BwsVerifyInput.Type,
     ) => Effect.Effect<typeof BwsVerifyResult.Type>;
@@ -251,6 +266,46 @@ const make = Effect.gen(function* () {
     return { id: SecretProviderId.make(choice[0]), config: config.value };
   });
 
+  const projects: BwsBlindProxy["Service"]["projects"] = Effect.fn("BwsBlindProxy.projects")(
+    function* ({ provider }) {
+      const { config } = yield* getProvider(provider);
+      const projects = yield* listBwsProjects(config).pipe(Effect.provideContext(cliContext));
+      return { available: true, projects };
+    },
+    Effect.orElseSucceed(() => ({ available: false, projects: [] })),
+  );
+
+  const createLock = yield* Semaphore.make(1);
+  const create: BwsBlindProxy["Service"]["create"] = Effect.fn("BwsBlindProxy.create")(
+    function* (input) {
+      const { config } = yield* getProvider(input.provider);
+      const { key, projectId } = input;
+      const available = yield* listBwsProjects(config).pipe(Effect.provideContext(cliContext));
+      if (!available.some((project) => project.id === projectId))
+        return { status: "unavailable" } as const;
+      const lookup = listBwsSecretMetadata(config, key).pipe(
+        Effect.provideContext(cliContext),
+        Effect.map((rows) => rows.filter((row) => row.key === key)),
+      );
+      if ((yield* lookup).length) return { status: "exists" } as const;
+      const id = yield* createBwsSecret(config, input).pipe(
+        Effect.provideContext(cliContext),
+        Effect.result,
+      );
+      if (Result.isFailure(id))
+        return {
+          status: id.failure.reason === "write_denied" ? "write_denied" : "unconfirmed",
+        } as const;
+      // Another writer can race the same name. Only attach an unambiguous read-back of our record.
+      const rows = yield* lookup.pipe(Effect.orElseSucceed(() => []));
+      if (rows.length !== 1 || rows[0]?.id !== id.success || rows[0].projectId !== projectId)
+        return { status: "unconfirmed" } as const;
+      return { status: "created", key, reference: `bws://${key}` } as const;
+    },
+    createLock.withPermits(1),
+    Effect.orElseSucceed(() => ({ status: "unavailable" }) as const),
+  );
+
   const list: BwsBlindProxy["Service"]["list"] = Effect.fn("BwsBlindProxy.list")(
     function* ({ q, provider }) {
       const { config } = yield* getProvider(provider);
@@ -270,7 +325,14 @@ const make = Effect.gen(function* () {
           ? []
           : [{ key, note, reference, ...(projectId === undefined ? {} : { projectId }) }];
       });
-      return { configured: true, keys: keys.slice(0, 100) };
+      const exact = keys.find((entry) => entry.key === q?.trim());
+      return {
+        configured: true,
+        keys: (exact ? [exact, ...keys.filter((entry) => entry !== exact)] : keys).slice(
+          0,
+          BWS_KEYS_LIMIT,
+        ),
+      };
     },
     Effect.catch((error) => Effect.succeed({ configured: false, keys: [], error: error.message })),
   );
@@ -441,7 +503,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return BwsBlindProxy.of({ list, verify, request });
+  return BwsBlindProxy.of({ list, projects, create, verify, request });
 });
 
 export const layer = Layer.effect(BwsBlindProxy, make);

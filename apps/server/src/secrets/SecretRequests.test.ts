@@ -454,6 +454,8 @@ it.effect("a saved answer becomes a one-use ref, and the thread only learns it w
 it.effect("keeps a Bitwarden selection as metadata for both cards and composer attachments", () => {
   const bwsReference = { provider: SecretProviderId.make("bws"), reference: "bws://API_KEY" };
   const bws = Layer.succeed(Bws.BwsBlindProxy, {
+    projects: () => Effect.succeed({ available: false, projects: [] }),
+    create: () => Effect.succeed({ status: "unavailable" as const }),
     list: () => Effect.succeed({ configured: true, keys: [] }),
     verify: ({ key }) => Effect.succeed({ exists: true, key, reference: bwsReference.reference }),
     request: () => Effect.die("saving a reference cannot make an HTTP request"),

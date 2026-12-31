@@ -19,6 +19,24 @@ export const layer = HttpApiBuilder.group(
     const bws = yield* Bws.BwsBlindProxy;
     return handlers
       .handle(
+        "projects",
+        Effect.fn("environment.bws.projects")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthProvidersManageScope);
+          yield* noStore;
+          return yield* bws.projects(args.query);
+        }),
+      )
+      .handle(
+        "create",
+        Effect.fn("environment.bws.create")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthProvidersManageScope);
+          yield* noStore;
+          return yield* bws.create(args.payload);
+        }),
+      )
+      .handle(
         "keys",
         Effect.fn("environment.bws.keys")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);

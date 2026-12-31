@@ -18,6 +18,10 @@ Install the Bitwarden Secrets Manager CLI (`bws`) and configure your machine acc
 1. Open **Settings → Secrets → Add provider** (configured per environment) and choose **Bitwarden Secrets Manager (BWS)**.
 2. Enter a name and, optionally, a Bitwarden project ID (UUID) or custom CLI executable path (`bws` by default).
 
+The standard CLI lets you use existing secrets. To create secrets in Bitwarden's US cloud from Pipeline, install `uv` alongside `bws` on the server and set the CLI executable path to the absolute path of [Pipeline's Bitwarden adapter](../../packages/secret-provider-bws/bin/pipeline-bws). Make the script executable and supply `BWS_ACCESS_TOKEN` to it through the server environment.
+
+Seeing a project in Pipeline confirms read access. To create secrets, open the [machine account](https://bitwarden.com/help/machine-accounts/) in **Secrets Manager → Machine accounts** and check the **Projects** tab. The destination project must allow **Can read, write**. This lets every client using that account edit the project's secrets.
+
 ## Use secret references
 
 Credential fields in Settings (provider env vars, source control tokens, usage keys, device host tokens) include a source picker: choose **Value** for a literal value or select a configured secret provider and paste a reference (for example, `op://vault/item/field` for 1Password or a Bitwarden secret key).
@@ -30,7 +34,9 @@ Credential fields in Settings (provider env vars, source control tokens, usage k
 
 When an agent calls `request_secret`, Pipeline displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
 
-- Enter a value (or pick a secret reference if configured and permitted) and click **Save securely**, or **Decline**.
+- If Bitwarden has exactly one key with the requested name, Pipeline selects it for you. Review the selection and click **Use secret**. You can also choose a different key.
+- If the key is missing, choose a project, enter the value and click **Save and use**. This creates a record in the shared Bitwarden project. Pipeline won't overwrite an existing key.
+- To use a one-off value, enter it in the private card and click **Save securely**. You can also **Decline** the request.
 - Values never appear in conversation history. For Pipeline tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
 
 ## When you paste API keys

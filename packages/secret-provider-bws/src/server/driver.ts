@@ -1,11 +1,12 @@
-import { BwsKeyName } from "@t3tools/contracts/bws";
+import { type BwsCreateInput, BwsKeyName, BwsProject } from "@t3tools/contracts/bws";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 
 import {
@@ -21,12 +22,20 @@ export const BwsAccessToken = Context.Reference<Redacted.Redacted<string> | unde
 
 export class BwsCliError extends Schema.TaggedError<BwsCliError>()("BwsCliError", {
   cause: Schema.optionalKey(Schema.Defect()),
-  reason: Schema.Literals(["unavailable", "invalid_output", "ambiguous_key", "invalid_key"]),
+  reason: Schema.Literals([
+    "unavailable",
+    "invalid_output",
+    "ambiguous_key",
+    "invalid_key",
+    "write_denied",
+  ]),
 }) {
   override get message(): string {
     switch (this.reason) {
       case "unavailable":
         return "Bitwarden Secrets Manager is unavailable. Check the bws CLI and the server's machine account.";
+      case "write_denied":
+        return "Bitwarden denied creation in this project.";
       case "invalid_output":
         return "The bws CLI returned unexpected output.";
       case "ambiguous_key":
@@ -51,21 +60,19 @@ const decodeValues = Schema.decodeUnknownOption(
 );
 const isKeyName = Schema.is(BwsKeyName);
 
-const readList = Effect.fn("BwsDriver.readList")(function* (config: BwsSecretProviderConfig) {
+const run = Effect.fn("BwsDriver.run")(function* (
+  config: BwsSecretProviderConfig,
+  args: string[],
+  input?: string,
+) {
   const binary = config.binaryPath ?? "bws";
-  const args = [
-    "secret",
-    "list",
-    ...(config.projectId ? [config.projectId] : []),
-    "--output",
-    "json",
-  ];
   const token = yield* BwsAccessToken;
   const response = yield* spawnAndCollect(
     binary,
     ChildProcess.make(binary, args, {
       shell: false,
       extendEnv: true,
+      ...(input === undefined ? {} : { stdin: Stream.make(new TextEncoder().encode(input)) }),
       ...(token === undefined ? {} : { env: { BWS_ACCESS_TOKEN: token } }),
     }),
   ).pipe(
@@ -75,8 +82,73 @@ const readList = Effect.fn("BwsDriver.readList")(function* (config: BwsSecretPro
       orElse: () => Effect.fail(new BwsCliError({ reason: "unavailable" })),
     }),
   );
+  // The adapter reports EX_NOPERM without forwarding private SDK diagnostics.
+  if (args[0] === "pipeline-create" && response.code === 77)
+    return yield* new BwsCliError({ reason: "write_denied" });
   if (response.code !== 0) return yield* new BwsCliError({ reason: "unavailable" });
   return response.stdout;
+});
+
+const readList = (config: BwsSecretProviderConfig) =>
+  run(config, [
+    "secret",
+    "list",
+    ...(config.projectId ? [config.projectId] : []),
+    "--output",
+    "json",
+  ]);
+
+const decodeProjects = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(BwsProject)));
+export const listBwsProjects = Effect.fn("BwsDriver.listProjects")(function* (
+  config: BwsSecretProviderConfig,
+) {
+  const rows = decodeProjects(yield* run(config, ["pipeline-projects"]));
+  if (Option.isNone(rows)) return yield* new BwsCliError({ reason: "invalid_output" });
+  return rows.value.filter((project) => !config.projectId || project.id === config.projectId);
+});
+
+// The stock CLI takes the value in argv. Only the SDK adapter accepts creation over stdin.
+const encodeCreation = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      key: BwsKeyName,
+      projectId: BwsProject.fields.id,
+      note: Schema.String,
+      value: Schema.String,
+    }),
+  ),
+);
+const decodeCreated = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.String.check(Schema.isUUID()),
+      key: BwsKeyName,
+      projectId: BwsProject.fields.id,
+    }),
+  ),
+);
+export const createBwsSecret = Effect.fn("BwsDriver.createSecret")(function* (
+  config: BwsSecretProviderConfig,
+  input: typeof BwsCreateInput.Type,
+) {
+  const { key, projectId, note, value } = input;
+  if (config.projectId && projectId !== config.projectId)
+    return yield* new BwsCliError({ reason: "unavailable" });
+  const result = decodeCreated(
+    yield* run(
+      config,
+      ["pipeline-create"],
+      encodeCreation({
+        key,
+        projectId,
+        note,
+        value: Redacted.value(value),
+      }),
+    ),
+  );
+  if (Option.isNone(result) || result.value.key !== key || result.value.projectId !== projectId)
+    return yield* new BwsCliError({ reason: "invalid_output" });
+  return result.value.id;
 });
 
 export const listBwsSecretMetadata = Effect.fn("BwsDriver.listSecretMetadata")(function* (

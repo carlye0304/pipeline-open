@@ -41,7 +41,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import * as Dialog from "../../components/ui/Dialog";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
-import { serverEnvironment } from "../../state/server";
+import { bwsClient, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -141,7 +141,15 @@ function PendingSecretRequestForm(props: {
         candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
     ) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
-  const [reference, setReference] = useState("");
+  const [selection, setReference] = useState<string>();
+  const match = useAtomValue(
+    bwsClient.match(
+      props.environmentId,
+      source?.kind === "bws" && selection === undefined ? source.id : undefined,
+      item.label,
+    ),
+  );
+  const reference = selection ?? match?.reference ?? "";
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
@@ -265,7 +273,7 @@ function PendingSecretRequestForm(props: {
               disabled={submitting}
               onPress={() => {
                 setSourceId(candidate.id);
-                setReference("");
+                setReference(undefined);
                 setError(null);
               }}
             />
@@ -312,6 +320,9 @@ function PendingSecretRequestForm(props: {
         })
       ) : source.kind === "bws" ? (
         <BwsKeyPicker
+          matching={match === undefined}
+          selectedNote={match?.note}
+          onCreated={(next) => void send({ type: "reference", source, reference: next })}
           key={source.id}
           environmentId={props.environmentId}
           provider={source.id}
@@ -353,13 +364,15 @@ function PendingSecretRequestForm(props: {
           {error}
         </Text>
       ) : null}
-      <Button
-        label={gt`Save securely`}
-        tone="primary"
-        fullWidth
-        disabled={submitting || !canSave}
-        onPress={() => save(values)}
-      />
+      {source?.kind !== "bws" || reference ? (
+        <Button
+          label={source?.kind === "bws" ? gt`Use secret` : gt`Save securely`}
+          tone="primary"
+          fullWidth
+          disabled={submitting || !canSave}
+          onPress={() => save(values)}
+        />
+      ) : null}
       <View className="flex-row items-center justify-between gap-2">
         <Pressable
           accessibilityRole="button"
