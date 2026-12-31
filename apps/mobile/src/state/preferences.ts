@@ -8,11 +8,6 @@ import * as MobilePreferences from "../persistence/mobile-preferences";
 import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "./atom-registry";
 
-interface OptimisticPreferences {
-  readonly values: Partial<MobilePreferences.Preferences>;
-  readonly versions: Partial<Record<keyof MobilePreferences.Preferences, number>>;
-}
-
 type PreferencesUpdate =
   | Partial<MobilePreferences.Preferences>
   | {
@@ -21,7 +16,11 @@ type PreferencesUpdate =
       ) => Partial<MobilePreferences.Preferences>;
     };
 
-/** Keep optimistic patches separate so hydration cannot overwrite pending writes. */
+interface PreferenceEdits {
+  readonly confirmed: MobilePreferences.Preferences | null;
+  readonly pending: ReadonlyArray<{ readonly update: PreferencesUpdate }>;
+}
+
 export function createMobilePreferencesState(
   runtime: Atom.AtomRuntime<MobilePreferences.MobilePreferencesStore>,
 ) {
@@ -38,77 +37,44 @@ export function createMobilePreferencesState(
     )
     .pipe(Atom.keepAlive, Atom.withLabel("mobile:preferences:stored"));
 
-  const optimisticPatchAtom = Atom.make<OptimisticPreferences>({ values: {}, versions: {} }).pipe(
+  const editsAtom = Atom.make<PreferenceEdits>({ confirmed: null, pending: [] }).pipe(
     Atom.keepAlive,
-    Atom.withLabel("mobile:preferences:optimistic-patch"),
+    Atom.withLabel("mobile:preferences:edits"),
   );
-  const confirmedPreferencesAtom = Atom.make<MobilePreferences.Preferences>({}).pipe(
-    Atom.keepAlive,
-    Atom.withLabel("mobile:preferences:confirmed"),
-  );
-  let nextPatchVersion = 0;
 
   const preferencesAtom = Atom.make((get) => {
     const stored = get(storedPreferencesAtom);
-    const confirmed = get(confirmedPreferencesAtom);
-    const optimistic = get(optimisticPatchAtom);
-    return AsyncResult.map(stored, (preferences) => ({
-      ...preferences,
-      ...confirmed,
-      ...optimistic.values,
-    }));
-  }).pipe(Atom.keepAlive, Atom.withLabel("mobile:preferences"));
-
-  const settlePatch = (
-    registry: AtomRegistry.AtomRegistry,
-    patch: Partial<MobilePreferences.Preferences>,
-    version: number,
-  ) => {
-    const optimistic = registry.get(optimisticPatchAtom);
-    const values = { ...optimistic.values } as Record<string, unknown>;
-    const versions = { ...optimistic.versions } as Record<string, unknown>;
-    for (const key of Object.keys(patch) as Array<keyof MobilePreferences.Preferences>) {
-      if (optimistic.versions[key] === version) {
-        delete values[key];
-        delete versions[key];
+    const { confirmed, pending } = get(editsAtom);
+    return AsyncResult.map(stored, (preferences) => {
+      const current = { ...preferences, ...confirmed };
+      // A pending pick can depend on a theme whose import just failed.
+      for (const { update } of pending) {
+        const patch = "transform" in update ? update.transform(current) : update;
+        Object.assign(current, patch);
       }
-    }
-    registry.set(optimisticPatchAtom, {
-      values: values as Partial<MobilePreferences.Preferences>,
-      versions: versions as Partial<Record<keyof MobilePreferences.Preferences, number>>,
+      return current;
     });
-  };
-
-  // The optimistic patch lands when a save starts, before the store finishes writing.
-  const stage = (update: PreferencesUpdate, registry: AtomRegistry.AtomRegistry) => {
-    const currentPreferences = registry.get(preferencesAtom);
-    const patch =
-      "transform" in update
-        ? update.transform(
-            AsyncResult.isSuccess(currentPreferences) ? currentPreferences.value : {},
-          )
-        : update;
-    const version = ++nextPatchVersion;
-    const current = registry.get(optimisticPatchAtom);
-    const versions = { ...current.versions };
-    for (const key of Object.keys(patch) as Array<keyof MobilePreferences.Preferences>) {
-      versions[key] = version;
-    }
-    registry.set(optimisticPatchAtom, { values: { ...current.values, ...patch }, versions });
-    return { patch, version } as const;
-  };
+  }).pipe(Atom.keepAlive, Atom.withLabel("mobile:preferences"));
 
   const save = Effect.fn("MobilePreferencesState.save")(function* (
     update: PreferencesUpdate,
     registry: AtomRegistry.AtomRegistry,
   ) {
     const store = yield* MobilePreferences.MobilePreferencesStore;
-    const staged = yield* Effect.sync(() => stage(update, registry));
-    return yield* (
-      "transform" in update ? store.update(update.transform) : store.savePatch(staged.patch)
-    ).pipe(
-      Effect.tap((saved) => Effect.sync(() => registry.set(confirmedPreferencesAtom, saved))),
-      Effect.ensuring(Effect.sync(() => settlePatch(registry, staged.patch, staged.version))),
+    const edit = { update };
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() =>
+        registry.update(editsAtom, (state) => ({ ...state, pending: [...state.pending, edit] })),
+      ),
+      () => ("transform" in update ? store.update(update.transform) : store.savePatch(update)),
+      (_, exit) =>
+        Effect.sync(() =>
+          registry.update(editsAtom, (state) => ({
+            confirmed:
+              exit._tag === "Success" ? { ...state.confirmed, ...exit.value } : state.confirmed,
+            pending: state.pending.filter((entry) => entry !== edit),
+          })),
+        ),
     );
   });
 

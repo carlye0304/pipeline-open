@@ -16,6 +16,7 @@ import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
+import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -30,6 +31,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon } from "../ui/input-group";
 import { Label } from "../ui/label";
 import { SecretInput } from "../settings/SecretInput";
 import { BwsKeyPicker } from "../settings/BwsKeyPicker";
@@ -76,10 +78,12 @@ export function AddSecretDialog(props: {
         candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
     ) ?? null;
   const [value, setValue] = useState("");
+  const [revealed, setRevealed] = useState(false);
   const [reference, setReference] = useState("");
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
+  const valueLabel = gt({ context: "noun, the secret's value" })`Value`;
   const trimmedValue = value.trim();
   const trimmedName = name.trim();
   const problem =
@@ -96,6 +100,7 @@ export function AddSecretDialog(props: {
         label={gt({ context: "noun, the secret's value" })`Value`}
         onValueChange={(next) => {
           setSourceId(next);
+          setRevealed(false);
           setReference("");
           setReferenceError(null);
         }}
@@ -146,19 +151,37 @@ export function AddSecretDialog(props: {
                 {source?.kind === "bws" ? null : sourceSelect}
                 <div className="min-w-0 flex-1">
                   {source === null ? (
-                    <SecretInput
-                      id={`${formId}-value`}
-                      autoFocus
-                      placeholder={gt`Paste the secret`}
-                      maxLength={4096}
-                      value={value}
-                      onChange={(event) => {
-                        const next = event.currentTarget.value;
-                        setSourceId(null);
-                        setValue(next);
-                        if (!nameEdited) setName(detectPastedSecret(next)?.name ?? "");
-                      }}
-                    />
+                    <InputGroup>
+                      <SecretInput
+                        unstyled
+                        revealed={revealed}
+                        id={`${formId}-value`}
+                        autoFocus
+                        placeholder={gt`Paste the secret`}
+                        maxLength={4096}
+                        value={value}
+                        onChange={(event) => {
+                          const next = event.currentTarget.value;
+                          setSourceId(null);
+                          setValue(next);
+                          if (!nameEdited) setName(detectPastedSecret(next)?.name ?? "");
+                        }}
+                      />
+                      <InputGroupAddon align="inline-end">
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={gt`Show ${{ label: valueLabel }}`}
+                          aria-pressed={revealed}
+                          // Keep focus, and the caret, in the input.
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => setRevealed((current) => !current)}
+                        >
+                          {revealed ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
+                        </Button>
+                      </InputGroupAddon>
+                    </InputGroup>
                   ) : source.kind === "bws" ? (
                     <BwsKeyPicker
                       leadingAddon={sourceSelect}

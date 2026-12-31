@@ -174,6 +174,111 @@ describe("mobile connection storage", () => {
       }).pipe(Effect.provide(PreferencesLayer)),
   );
 
+  it.effect("keeps a newer fallback when a read fails before editing another setting", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 17 }), 10);
+      const store = yield* Store;
+      mocks.setDatabaseFailures(false, true);
+      yield* store.savePatch({ baseFontSize: 19 });
+      mocks.setDatabaseFailures(false, false);
+
+      mocks.getItemAsync.mockRejectedValueOnce(new Error("secure storage unavailable"));
+      const edit = store.update((current) => ({ codeWordBreak: !current.codeWordBreak }));
+      expect(yield* Effect.flip(edit)).toBeInstanceOf(MobilePreferences.MobilePreferencesSaveError);
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).not.toBeNull();
+      expect(yield* edit).toEqual({ baseFontSize: 19, codeWordBreak: true });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({
+        baseFontSize: 19,
+        codeWordBreak: true,
+      });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("keeps the unreadable SQLite row and later merges only explicit offline changes", () =>
+    Effect.gen(function* () {
+      const saved = { darkThemeId: "grove", threadSearchHistory: ["one"] };
+      mocks.setPreferencesJson(JSON.stringify(saved), 10);
+      mocks.setDatabaseFailures(true, false);
+      const store = yield* Store;
+      const append = store.update((current) => ({
+        threadSearchHistory: [...(current.threadSearchHistory ?? []), "two"],
+      }));
+      expect(yield* Effect.flip(append)).toBeInstanceOf(
+        MobilePreferences.MobilePreferencesSaveError,
+      );
+      yield* store.savePatch({ baseFontSize: 19 });
+      mocks.getItemAsync.mockRejectedValueOnce(new Error("backup temporarily unavailable"));
+      yield* Effect.flip(store.load);
+      expect(yield* store.savePatch({ codeWordBreak: true })).toEqual({
+        baseFontSize: 19,
+        codeWordBreak: true,
+      });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(saved);
+
+      mocks.setDatabaseFailures(false, false);
+      const recovered = { ...saved, baseFontSize: 19, codeWordBreak: true };
+      expect(yield* store.load).toEqual(recovered);
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(recovered);
+      expect((yield* append).threadSearchHistory).toEqual(["one", "two"]);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("does not renew a stale theme selection when saving a new offline field", () =>
+    Effect.gen(function* () {
+      const store = yield* Store;
+      mocks.setDatabaseFailures(true, false);
+      yield* store.savePatch({ darkThemeId: "grove" });
+      mocks.setDatabaseFailures(false, false);
+      const blocked = new Error("cannot remove fallback");
+      const change = store.update(() => ({ darkThemeId: "ocean" }));
+      mocks.deleteItemAsync.mockRejectedValueOnce(blocked);
+      mocks.setItemAsync.mockRejectedValueOnce(blocked);
+      expect(yield* Effect.flip(change)).toBeInstanceOf(
+        MobilePreferences.MobilePreferencesSaveError,
+      );
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ darkThemeId: "grove" });
+      mocks.deleteItemAsync.mockRejectedValueOnce(blocked).mockRejectedValueOnce(blocked);
+      yield* change;
+
+      mocks.setDatabaseFailures(true, false);
+      expect(yield* store.savePatch({ baseFontSize: 19 })).toEqual({ baseFontSize: 19 });
+      mocks.setDatabaseFailures(false, false);
+      const expected = { darkThemeId: "ocean", baseFontSize: 19 };
+      expect(yield* store.load).toEqual(expected);
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(expected);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("shows partial preferences without replacing an unreadable legacy base", () =>
+    Effect.gen(function* () {
+      const saved = { baseFontSize: 19, codeWordBreak: true };
+      yield* setSecureItem("t3code.preferences", JSON.stringify({ darkThemeId: "grove" }));
+      mocks.setDatabaseFailures(true, true);
+      yield* savePreferencesPatch(saved);
+      const fallback = mocks.getStoredValue("t3code.preferences.fallback");
+      const failLegacyRead = () =>
+        mocks.getItemAsync
+          .mockResolvedValueOnce(fallback)
+          .mockRejectedValueOnce(new Error("legacy key unavailable"));
+      failLegacyRead();
+      expect(yield* loadPreferences).toEqual(saved);
+
+      mocks.setDatabaseFailures(false, false);
+      failLegacyRead();
+      expect(yield* loadPreferences).toEqual(saved);
+      expect(mocks.getPreferencesJson()).toBeNull();
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toEqual(fallback);
+      mocks.setDatabaseFailures(false, true);
+      const recovered = { ...saved, darkThemeId: "grove" };
+      expect(yield* loadPreferences).toEqual(recovered);
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toEqual(fallback);
+      mocks.setDatabaseFailures(false, false);
+      expect(yield* loadPreferences).toEqual(recovered);
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(recovered);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
   it.effect("persists tab order locally and retains it when another preference changes", () =>
     Effect.gen(function* () {
       const navigationTabOrder = ["usage", "threads", "pullRequests"];
