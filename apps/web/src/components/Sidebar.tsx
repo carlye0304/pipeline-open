@@ -1,5 +1,5 @@
 import { isEditableFocused } from "../lib/editableFocus";
-import { isScopedSelectAllEvent } from "./files/fileSurfaceChrome";
+import { isScopedSelectAllEvent } from "../lib/selectAll";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";

@@ -66,13 +66,30 @@ async function removeCustomTheme(theme: ThemeDefinition) {
     destructive: true,
   });
   if (!confirmed) return;
-  const current = readPreferences();
-  void savePreferences(
-    customThemesPatch(
-      current,
-      current.customThemes.filter(({ id }) => id !== theme.id),
-    ),
+  const before = readPreferences();
+  const index = before.customThemes.findIndex(({ id }) => id === theme.id);
+  const removed = before.customThemes[index];
+  if (!removed) return;
+  const patch = customThemesPatch(
+    before,
+    before.customThemes.filter((item) => item !== removed),
   );
+  try {
+    await savePreferences(patch);
+  } catch (cause) {
+    const now = readPreferences();
+    // A new import with the same ID or another selection may have overtaken the failed write.
+    if (!now.customThemes.some(({ id }) => id === removed.id)) {
+      const restored = [...now.customThemes];
+      restored.splice(index, 0, removed);
+      await savePreferences({
+        customThemes: restored,
+        ...(now.lightThemeId === patch.lightThemeId ? { lightThemeId: before.lightThemeId } : {}),
+        ...(now.darkThemeId === patch.darkThemeId ? { darkThemeId: before.darkThemeId } : {}),
+      }).catch(() => undefined);
+    }
+    void showAlert(mNow(msg("Could not save settings")), errorDisplayMessage(cause, mNow) ?? "");
+  }
 }
 
 export function CustomThemeMenu(props: { readonly theme: ThemeDefinition }) {

@@ -150,13 +150,11 @@ function ThemeCard(props: {
 }) {
   const gt = useGT();
   const appearances = props.appearances ?? ["light", "dark"];
+  const appearanceHint = (appearance: MobileThemeAppearance) =>
+    appearance === "light" ? gt`Sets the light appearance only` : gt`Sets the dark appearance only`;
   const choice = (appearance: MobileThemeAppearance, selected: boolean) => (
     <Pressable
-      accessibilityHint={
-        appearance === "light"
-          ? gt`Sets the light appearance only`
-          : gt`Sets the dark appearance only`
-      }
+      accessibilityHint={appearanceHint(appearance)}
       accessibilityLabel={
         appearance === "light"
           ? gt`${{ theme: props.label }} light theme`
@@ -189,7 +187,11 @@ function ThemeCard(props: {
   return (
     <View className="min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] border border-border bg-grouped-card px-2 py-4">
       <Pressable
-        accessibilityHint={gt`Sets both light and dark appearances`}
+        accessibilityHint={
+          appearances.length === 1 && appearances[0]
+            ? appearanceHint(appearances[0])
+            : gt`Sets both light and dark appearances`
+        }
         accessibilityLabel={gt`${{ theme: props.label }} theme`}
         accessibilityRole="button"
         accessibilityState={{
