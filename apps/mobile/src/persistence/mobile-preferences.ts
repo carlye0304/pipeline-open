@@ -245,7 +245,7 @@ export class MobilePreferencesSaveError extends Schema.TaggedError<MobilePrefere
 const isMobilePreferencesSaveError = Schema.is(MobilePreferencesSaveError);
 
 interface PreferencesFallback {
-  readonly partial: boolean;
+  readonly kind: "snapshot" | "partial" | "pending";
   readonly payload: string;
   readonly updatedAt: number;
   readonly preferences: Preferences;
@@ -638,14 +638,13 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       return null;
     }
     const preferences = parsePayload(parsed.payload);
-    return preferences === null
-      ? null
-      : {
-          payload: parsed.payload,
-          updatedAt: parsed.updatedAt,
-          partial: "partial" in parsed && parsed.partial === true,
-          preferences,
-        };
+    if (preferences === null) return null;
+    const { payload, updatedAt } = parsed;
+    if (!("partial" in parsed) || parsed.partial !== true) {
+      return { payload, updatedAt, preferences, kind: "snapshot" };
+    }
+    const kind = "version" in parsed && parsed.version === 2 ? "pending" : "partial";
+    return { payload, updatedAt, preferences, kind };
   };
 
   const encode = Effect.fn("MobilePreferencesStore.encode")(function* (
@@ -662,15 +661,32 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     return [next, next] as const;
   });
 
+  const clearFallback = Effect.fn("MobilePreferencesStore.clearFallback")(function* (
+    beforeEdit: boolean,
+  ) {
+    const removed = yield* Effect.result(secureStorage.removeItem(PREFERENCES_FALLBACK_KEY));
+    if (removed._tag === "Success") return;
+    if (beforeEdit) {
+      // Never let a later edit pass a pending patch that could still replay after a restart.
+      yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, "");
+      return;
+    }
+    yield* Effect.logWarning("Could not remove the mobile preferences fallback.").pipe(
+      Effect.annotateLogs({ error: removed.failure }),
+    );
+  });
+
   const saveJson = Effect.fn("MobilePreferencesStore.saveJson")(function* (
     payload: string,
     updatedAt?: number,
-    fallbackAbsent = false,
+    mode: "clean" | "save" | "restore" | "before-edit" = "save",
   ) {
     const timestamp = updatedAt ?? (yield* nextUpdatedAt);
     yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, timestamp));
     const databaseResult = yield* Effect.result(database.savePreferencesJson(payload, timestamp));
     if (databaseResult._tag === "Failure") {
+      // A readable backup is already durable. Keep serving it if SQLite is still read-only.
+      if (mode === "restore") return false;
       yield* Effect.logWarning("Database unavailable; saving preferences to secure storage.").pipe(
         Effect.annotateLogs({ cause: databaseResult.failure }),
       );
@@ -678,16 +694,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
       return false;
     }
-    if (fallbackAbsent) return true;
-    yield* secureStorage
-      .removeItem(PREFERENCES_FALLBACK_KEY)
-      .pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not remove the mobile preferences fallback.").pipe(
-            Effect.annotateLogs({ error }),
-          ),
-        ),
-      );
+    if (mode !== "clean") yield* clearFallback(mode === "before-edit");
     return true;
   });
 
@@ -713,7 +720,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
     let fallbackJson: string | null = null;
     if (fallbackResult._tag === "Success") {
-      fallbackJson = fallbackResult.success;
+      fallbackJson = fallbackResult.success === "" ? null : fallbackResult.success;
     } else if (mode !== "load" || storedPreferences === null) {
       // A successful SQLite write removes the fallback, which could hold a newer save.
       return yield* fallbackResult.failure;
@@ -725,46 +732,49 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
 
     const fallback = parseFallback(fallbackJson);
     if (databaseResult._tag === "Failure" && mode === "patch") {
-      // Only append to a known patch. A full fallback may predate the unreadable SQLite row.
-      if (fallbackJson !== null && !fallback?.partial) return yield* databaseResult.failure;
+      // Older backups may predate the unreadable SQLite row.
+      if (fallbackJson !== null && fallback?.kind !== "pending")
+        return yield* databaseResult.failure;
       if (fallback) yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, fallback.updatedAt));
       return { preferences: fallback?.preferences ?? {}, databaseAvailable };
     }
-    const fallbackIsNewer =
+    const useFallback =
       fallback !== null &&
-      (storedPreferences === null ||
+      (fallback.kind === "pending" ||
+        storedPreferences === null ||
         (Option.isSome(storedJson) && fallback.updatedAt > storedJson.value.updatedAt));
 
     let parsed: Preferences | null = null;
-    if (fallbackIsNewer) {
-      if (fallback.partial) {
-        const base =
-          storedPreferences ?? parsePayload(yield* secureStorage.getItem(PREFERENCES_KEY));
-        parsed = { ...base, ...fallback.preferences };
-      } else {
-        parsed = fallback.preferences;
-      }
+    if (Option.isSome(storedJson)) {
+      const storedAt = storedJson.value.updatedAt;
+      yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedAt));
+    }
+    if (useFallback) {
       yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, fallback.updatedAt));
-      if (databaseAvailable) {
-        const payload = fallback.partial
-          ? yield* encode(PREFERENCES_KEY, parsed)
-          : fallback.payload;
-        yield* saveJson(payload, fallback.updatedAt);
+      if (fallback.kind === "snapshot") {
+        parsed = fallback.preferences;
+        if (databaseAvailable && mode === "load") {
+          yield* saveJson(fallback.payload, fallback.updatedAt, "restore");
+        }
+      } else {
+        let base = storedPreferences;
+        if (base === null) {
+          const legacy = yield* Effect.result(secureStorage.getItem(PREFERENCES_KEY));
+          if (legacy._tag === "Failure") {
+            if (mode !== "load") return yield* legacy.failure;
+            return { preferences: sanitizePreferences(fallback.preferences), databaseAvailable };
+          }
+          base = parsePayload(legacy.success);
+        }
+        parsed = { ...base, ...fallback.preferences };
+        if (databaseAvailable) {
+          const payload = yield* encode(PREFERENCES_KEY, parsed);
+          yield* saveJson(payload, undefined, mode === "load" ? "restore" : "before-edit");
+        }
       }
-    } else if (storedPreferences !== null && Option.isSome(storedJson)) {
+    } else if (storedPreferences !== null) {
       parsed = storedPreferences;
-      yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
-      if (fallbackJson !== null) {
-        yield* secureStorage
-          .removeItem(PREFERENCES_FALLBACK_KEY)
-          .pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Could not remove a stale mobile preferences fallback.").pipe(
-                Effect.annotateLogs({ error }),
-              ),
-            ),
-          );
-      }
+      if (fallbackJson !== null) yield* clearFallback(false);
     }
 
     let legacyAbsent = false;
@@ -828,12 +838,17 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
                 payload,
                 updatedAt: yield* nextUpdatedAt,
                 partial: true,
+                version: 2,
               });
               yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
-              return next;
+              return patch;
             }
             clean = null;
-            const savedToDatabase = yield* saveJson(payload, undefined, wasClean);
+            const savedToDatabase = yield* saveJson(
+              payload,
+              undefined,
+              wasClean ? "clean" : "save",
+            );
             if (wasClean && savedToDatabase) {
               const stored = parsePayload(payload);
               clean = stored === null ? null : sanitizePreferences(stored);

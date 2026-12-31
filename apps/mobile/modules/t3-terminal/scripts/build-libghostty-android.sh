@@ -137,13 +137,18 @@ for entry in "${targets[@]}"; do
   log "building ${abi} (${target})"
   (
     cd "${GHOSTTY_SOURCE_DIR}"
-    ANDROID_NDK_HOME="${ANDROID_NDK_HOME}" "${GHOSTTY_ZIG}" build \
-      -Demit-lib-vt \
-      -Dtarget="${target}" \
-      -Doptimize=ReleaseFast \
-      -Dstrip=true \
-      -Dsimd=false \
-      -p "${prefix}"
+    export ANDROID_NDK_HOME
+    build_args=(
+      build -Demit-lib-vt -Dtarget="${target}"
+      -Doptimize=ReleaseFast -Dstrip=true -Dsimd=false -p "${prefix}"
+    )
+    "${GHOSTTY_ZIG}" "${build_args[@]}" || {
+      status=$?
+      # Zig 0.17 occasionally aborts on hosted Linux runners. Retry only SIGABRT, serially.
+      [[ "${GITHUB_ACTIONS:-}" == true && "$status" == 134 ]] || exit "$status"
+      log "Zig aborted building ${abi}; retrying once with -j1"
+      "${GHOSTTY_ZIG}" "${build_args[@]}" -j1
+    }
   )
 
   mkdir -p "${MODULE_DIR}/android/src/main/jniLibs/${abi}"
