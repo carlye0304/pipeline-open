@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails unless the committed libghostty-vt files are what the pinned revision gives: web and Android are built
-# again from source, iOS is compared with Ghostty's own release. Linux only.
+# again from source, iOS is compared with Ghostty's own release.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -28,9 +28,9 @@ if [[ "$target" == web-ios || "$target" == all ]]; then
   [[ "$tagged" == "$revision" ]] || differs native/libghostty-vt/VERSION "Ghostty's tag vt-$version is $tagged."
 
   curl -fsSL --retry 3 "https://release.files.ghostty.org/libghostty-vt/$version/ghostty-vt-$version.xcframework.zip" -o "$scratch/ios.zip"
-  echo "$(sed -n 's/^sha256=//p' "$ios")  $scratch/ios.zip" | sha256sum -c -
+  echo "$(sed -n 's/^sha256=//p' "$ios")  $scratch/ios.zip" | shasum -a 256 -c -
   unzip -q "$scratch/ios.zip" 'ghostty-vt.xcframework/ios-*' -d "$scratch/ios"
-  diff -r --exclude Info.plist "$scratch/ios/ghostty-vt.xcframework" "$module/Vendor/libghostty-vt/ghostty-vt.xcframework" ||
+  diff -r -x Info.plist "$scratch/ios/ghostty-vt.xcframework" "$module/Vendor/libghostty-vt/ghostty-vt.xcframework" ||
     differs "$module/Vendor/libghostty-vt" "Run scripts/vendor-libghostty-vt-ios.sh."
 
   cp -R "$web" "$scratch/web"
@@ -42,9 +42,14 @@ fi
 
 if [[ "$target" != web-ios ]]; then
   if [[ -z "${ANDROID_NDK_HOME:-}" ]] || ! grep -q '^Pkg.Revision = 28\.2\.13676358$' "$ANDROID_NDK_HOME/source.properties"; then
-    curl -fsSL --retry 3 https://dl.google.com/android/repository/android-ndk-r28c-linux.zip -o "$scratch/ndk.zip"
-    # SHA-1 is what Google publishes for it (dl.google.com/android/repository/repository2-3.xml).
-    echo "a7b54a5de87fecd125a17d54f73c446199e72a64  $scratch/ndk.zip" | sha1sum -c -
+    # Google publishes a different archive and SHA-1 per host in repository2-3.xml.
+    case "$(uname -s)" in
+      Darwin) host=darwin; checksum=fc20a6bf15a30fb3428c9b60a7308793a362dc6d ;;
+      Linux) host=linux; checksum=a7b54a5de87fecd125a17d54f73c446199e72a64 ;;
+      *) echo "Unsupported NDK host: $(uname -s)" >&2; exit 1 ;;
+    esac
+    curl -fsSL --retry 3 "https://dl.google.com/android/repository/android-ndk-r28c-$host.zip" -o "$scratch/ndk.zip"
+    echo "$checksum  $scratch/ndk.zip" | shasum -a 1 -c -
     unzip -q "$scratch/ndk.zip" -d "$scratch"
     export ANDROID_NDK_HOME="$scratch/android-ndk-r28c"
   fi

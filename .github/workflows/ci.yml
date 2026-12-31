@@ -84,8 +84,8 @@ jobs:
     name: Ghostty binaries (${{ matrix.target }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.ghostty != 'false' }}
-    # Zig 0.17 crashes on Blacksmith's runners.
-    runs-on: ubuntu-24.04
+    # Zig 0.17 aborts on hosted Linux x64 even with -j1. Cross-compile on Apple Silicon.
+    runs-on: macos-15
     timeout-minutes: 30
     # Each compile takes minutes, so none waits for another.
     strategy:
