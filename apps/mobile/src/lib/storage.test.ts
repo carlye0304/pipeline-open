@@ -174,6 +174,51 @@ describe("mobile connection storage", () => {
       }).pipe(Effect.provide(PreferencesLayer)),
   );
 
+  it.effect("keeps a newer fallback when a read fails before editing another setting", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 17 }), 10);
+      const store = yield* Store;
+      mocks.setDatabaseFailures(false, true);
+      yield* store.savePatch({ baseFontSize: 19 });
+      mocks.setDatabaseFailures(false, false);
+
+      mocks.getItemAsync.mockRejectedValueOnce(new Error("secure storage unavailable"));
+      const edit = store.update((current) => ({ codeWordBreak: !current.codeWordBreak }));
+      expect(yield* Effect.flip(edit)).toBeInstanceOf(MobilePreferences.MobilePreferencesSaveError);
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).not.toBeNull();
+      expect(yield* edit).toEqual({ baseFontSize: 19, codeWordBreak: true });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({
+        baseFontSize: 19,
+        codeWordBreak: true,
+      });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("keeps the unreadable SQLite row and later merges only explicit offline changes", () =>
+    Effect.gen(function* () {
+      const saved = { darkThemeId: "grove", threadSearchHistory: ["one"] };
+      mocks.setPreferencesJson(JSON.stringify(saved), 10);
+      mocks.setDatabaseFailures(true, false);
+      const store = yield* Store;
+      const append = store.update((current) => ({
+        threadSearchHistory: [...(current.threadSearchHistory ?? []), "two"],
+      }));
+      expect(yield* Effect.flip(append)).toBeInstanceOf(
+        MobilePreferences.MobilePreferencesSaveError,
+      );
+      yield* store.savePatch({ baseFontSize: 19 });
+      yield* store.savePatch({ codeWordBreak: true });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(saved);
+
+      mocks.setDatabaseFailures(false, false);
+      const recovered = { ...saved, baseFontSize: 19, codeWordBreak: true };
+      expect(yield* store.load).toEqual(recovered);
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(recovered);
+      expect((yield* append).threadSearchHistory).toEqual(["one", "two"]);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
   it.effect("persists tab order locally and retains it when another preference changes", () =>
     Effect.gen(function* () {
       const navigationTabOrder = ["usage", "threads", "pullRequests"];
