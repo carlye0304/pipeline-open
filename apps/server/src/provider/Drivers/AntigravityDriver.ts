@@ -897,7 +897,9 @@ export const AntigravityDriver: ProviderDriver<
                 ),
             }),
       });
-      const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
+      let compatible = false;
+      const ensureCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
+        if (compatible) return;
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
         const attempt = observeVersion ? ++nextExternalAttempt : 0;
@@ -914,8 +916,23 @@ export const AntigravityDriver: ProviderDriver<
         if (refused) {
           return yield* new AcpErrors.AcpTransportError({ detail: refused.detail, cause: refused });
         }
-        return yield* runtime.start();
+        compatible = true;
       });
+      const withCompatible = <A, E, R>(
+        effect: Effect.Effect<A, E, R>,
+        onBeforeHandshake?: Effect.Effect<void>,
+      ) =>
+        Effect.suspend(() =>
+          !compatible && onBeforeHandshake !== undefined ? onBeforeHandshake : Effect.void,
+        ).pipe(
+          Effect.andThen(ensureCompatible()),
+          Effect.andThen(effect),
+          Effect.tapError((cause): Effect.Effect<void> =>
+            runtimeInput.onAuthorizationUrl === undefined && isAntigravitySignInRequiredError(cause)
+              ? provider.onAuthRequired
+              : Effect.void,
+          ),
+        );
       return {
         ...runtime,
         profileMcpLogFile: sharedLogFile,
@@ -925,14 +942,26 @@ export const AntigravityDriver: ProviderDriver<
               runtime.setMode(antigravitySessionMode(modeId, modeState)),
             ),
           ),
-        start: () =>
-          startCompatible().pipe(
-            Effect.tapError((cause): Effect.Effect<void> =>
-              runtimeInput.onAuthorizationUrl === undefined &&
-              isAntigravitySignInRequiredError(cause)
-                ? provider.onAuthRequired
-                : Effect.void,
-            ),
+        start: () => withCompatible(runtime.start()),
+        newSession: (activationOptions) =>
+          withCompatible(
+            runtime.newSession(activationOptions),
+            activationOptions?.onBeforeHandshake,
+          ),
+        loadSession: (sessionId, activationOptions) =>
+          withCompatible(
+            runtime.loadSession(sessionId, activationOptions),
+            activationOptions?.onBeforeHandshake,
+          ),
+        resumeSession: (sessionId, activationOptions) =>
+          withCompatible(
+            runtime.resumeSession(sessionId, activationOptions),
+            activationOptions?.onBeforeHandshake,
+          ),
+        forkSession: (sessionId, activationOptions, meta) =>
+          withCompatible(
+            runtime.forkSession(sessionId, activationOptions, meta),
+            activationOptions?.onBeforeHandshake,
           ),
       };
     });

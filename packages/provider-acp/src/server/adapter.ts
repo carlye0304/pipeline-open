@@ -322,6 +322,7 @@ export interface AcpAdapterRuntimeInput {
   readonly onOutgoingResponse?: AcpSessionRuntime.AcpSessionRuntimeOptions["onOutgoingResponse"];
   readonly onIncomingRequest?: AcpSessionRuntime.AcpSessionRuntimeOptions["onIncomingRequest"];
   readonly onUndecodableNotification?: AcpSessionRuntime.AcpSessionRuntimeOptions["onUndecodableNotification"];
+  readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
 }
 
 export type AcpAdapterNativeLogging = Pick<
@@ -4357,6 +4358,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     }),
                 }),
             onUndecodableNotification: noteUndecodableNotification,
+            onStartupPhase: (phase) =>
+              Ref.get(runtimeCallbackGeneration).pipe(
+                Effect.flatMap((currentGeneration) =>
+                  currentGeneration === runtimeGeneration ? reportStartupPhase(phase) : Effect.void,
+                ),
+              ),
             onOutgoingResponseFailure: (requestId, error) =>
               Ref.modify(nativeResponseAcknowledgements, (current) => {
                 const entry = current.get(requestId);
@@ -10198,6 +10205,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         const startReplacementAcpRuntime = Effect.fnUntraced(function* (threadId: ThreadId | null) {
+          yield* reportStartupPhase("launch");
           const previousScope = runtimeScope;
           const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
           yield* runtimeCallbackPermit.withPermit(awaitAdmittedNativeResponses);
@@ -10264,11 +10272,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const replacementExit = yield* Effect.exit(
             (flavor.withRuntimeStartup?.(startup) ?? startup).pipe(
               Effect.onInterrupt(() =>
-                Scope.close(replacementScope, Exit.void).pipe(Effect.ignore),
+                Scope.close(replacementScope, Exit.void).pipe(
+                  Effect.ignore,
+                  Effect.andThen(reportStartupPhase(undefined)),
+                ),
               ),
             ),
           );
           if (Exit.isFailure(replacementExit)) {
+            yield* reportStartupPhase(undefined);
             yield* runtimeCallbackPermit.withPermit(
               quarantineNativeTransportAtGeneration(replacementGeneration),
             );
@@ -10351,7 +10363,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Effect.flatMap((lifecycle) =>
                     lifecycle._tag === "Committed"
                       ? Effect.void
-                      : Scope.close(replacementScope, Exit.void).pipe(Effect.ignore),
+                      : Scope.close(replacementScope, Exit.void).pipe(
+                          Effect.ignore,
+                          Effect.andThen(reportStartupPhase(undefined)),
+                        ),
                   ),
                 ),
               ),
@@ -10590,12 +10605,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 detail: `ACP driver cannot load or resume session ${sessionId}`,
               });
             }
-            yield* reportStartupPhase("resume");
             const usedResume =
               canResumeSession && (flavor.preferResumeSession === true || !canLoadSession);
+            const phaseActivationOptions = {
+              ...activationOptions,
+              onBeforeHandshake: reportStartupPhase("launch"),
+              onBeforeSessionOpen: reportStartupPhase("resume"),
+            };
             const activatedSession = usedResume
-              ? yield* runtime.resumeSession(sessionId, activationOptions)
-              : yield* runtime.loadSession(sessionId, activationOptions);
+              ? yield* runtime.resumeSession(sessionId, phaseActivationOptions)
+              : yield* runtime.loadSession(sessionId, phaseActivationOptions);
             yield* Ref.set(
               resumedSessionAwaitingFirstPrompt,
               usedResume ? activatedSession.sessionId : null,

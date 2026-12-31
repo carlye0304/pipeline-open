@@ -763,6 +763,92 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
+  it.effect("resumes directly from a fresh runtime without sending a throwaway session/new", () => {
+    const timeline: Array<string> = [];
+    return Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+      // Closing before start is a no-op and must not open a dummy session.
+      yield* runtime.closeSession();
+      expect(timeline).toEqual([]);
+
+      const resumed = yield* runtime.resumeSession("mock-session-1", {
+        onBeforeHandshake: Effect.sync(() => void timeline.push("before-handshake")),
+        onBeforeSessionOpen: Effect.sync(() => void timeline.push("before-session-open")),
+      });
+      expect(resumed.sessionId).toBe("mock-session-1");
+      expect(timeline).toEqual([
+        "before-handshake",
+        "initialize",
+        "authenticate",
+        "before-session-open",
+        "session/resume",
+      ]);
+    }).pipe(
+      Effect.provide(
+        AcpSessionRuntime.layer({
+          authMethodId: "test",
+          authenticateEagerly: true,
+          spawn: {
+            command: mockAgentCommand,
+            args: mockAgentArgs,
+            env: {
+              T3_ACP_AUTH_METHOD_ID: "test",
+              T3_ACP_SESSION_LIFECYCLE: "1",
+            },
+          },
+          cwd: process.cwd(),
+          clientInfo: { name: "t3-test", version: "0.0.0" },
+          requestLogger: (event) =>
+            event.status === "started"
+              ? Effect.sync(() => void timeline.push(event.method))
+              : Effect.void,
+        }),
+      ),
+      Effect.scoped,
+      Effect.provide(NodeServices.layer),
+    );
+  });
+
+  it.effect(
+    "retries lazy authentication when newSession is the first call on a fresh runtime",
+    () => {
+      const startedMethods: Array<string> = [];
+      return Effect.gen(function* () {
+        const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+        const opened = yield* runtime.newSession();
+        expect(opened.sessionId).toBe("mock-session-1");
+        expect(startedMethods).toEqual([
+          "initialize",
+          "session/new",
+          "authenticate",
+          "session/new",
+        ]);
+      }).pipe(
+        Effect.provide(
+          AcpSessionRuntime.layer({
+            authMethodId: "test",
+            spawn: {
+              command: mockAgentCommand,
+              args: mockAgentArgs,
+              env: {
+                T3_ACP_AUTH_METHOD_ID: "test",
+                T3_ACP_REQUIRE_AUTH: "1",
+              },
+            },
+            cwd: process.cwd(),
+            clientInfo: { name: "t3-test", version: "0.0.0" },
+            requestLogger: (event) =>
+              event.status === "started"
+                ? Effect.sync(() => void startedMethods.push(event.method))
+                : Effect.void,
+          }),
+        ),
+        Effect.scoped,
+        Effect.provide(NodeServices.layer),
+      );
+    },
+  );
+
   // regression: #3156 harden ACP resume with replay-idle load readiness
   it.effect("fails session startup when session/load returns an error", () =>
     Effect.gen(function* () {

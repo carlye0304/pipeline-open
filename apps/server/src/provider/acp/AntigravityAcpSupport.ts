@@ -779,7 +779,11 @@ export const antigravityProfileMcpPollSchedule = Schedule.spaced(
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, logFile: string) {
+  function* (
+    profileDirectory: string,
+    logFile: string,
+    waitOptions?: { readonly onWaiting?: Effect.Effect<void> },
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
     if (names.length === 0) return;
@@ -812,7 +816,15 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
       }),
       Effect.orElseSucceed(() => true),
     );
-    yield* settled.pipe(
+    let notifiedWaiting = false;
+    const poll = settled.pipe(
+      Effect.tap((ready) => {
+        if (ready || notifiedWaiting || waitOptions?.onWaiting === undefined) return Effect.void;
+        notifiedWaiting = true;
+        return waitOptions.onWaiting;
+      }),
+    );
+    yield* poll.pipe(
       Effect.repeat({ schedule: antigravityProfileMcpPollSchedule, while: (ready) => !ready }),
       Effect.timeoutOption("10 seconds"),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),

@@ -756,7 +756,7 @@ describe("AntigravityAdapter compaction", () => {
 });
 
 describe("AntigravityAdapter profile MCP wait", () => {
-  it.live.each(["ready", "stopped"] as const)(
+  it.live.each(["ready", "stopped", "already-ready"] as const)(
     "keeps another process's cache from releasing a prompt that is $0",
     (outcome) =>
       Effect.gen(function* () {
@@ -774,7 +774,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
           { recursive: true },
         );
         const checked = Promise.withResolvers<void>();
-        let serverReady = false;
+        let serverReady = outcome === "already-ready";
         const requests: Array<string | undefined> = [];
         const server = yield* Effect.acquireRelease(
           Effect.promise(
@@ -837,9 +837,19 @@ describe("AntigravityAdapter profile MCP wait", () => {
           defaultModel: Effect.undefined,
           profileDirectory,
         });
+        const startupPhases: Array<string | undefined> = [];
+        const mcpPhaseReported = yield* Deferred.make<void>();
         const runtime = yield* flavor.makeRuntime({
           cwd: profileDirectory,
           mcpServers: [],
+          onStartupPhase: (phase: string | undefined) =>
+            Effect.sync(() => void startupPhases.push(phase)).pipe(
+              Effect.andThen(
+                phase === "mcp"
+                  ? Deferred.succeed(mcpPhaseReported, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
+              ),
+            ),
         } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
         const dispatched = yield* Deferred.make<void>();
         const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
@@ -847,20 +857,29 @@ describe("AntigravityAdapter profile MCP wait", () => {
         });
 
         yield* Effect.promise(() => checked.promise);
-        assert.deepEqual(calls, []);
         assert.deepEqual(requests, [
           "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
         ]);
-        if (outcome === "stopped") {
+        if (outcome === "already-ready") {
+          assert.deepEqual(yield* Fiber.join(prompt), END_TURN);
+          assert.deepEqual(calls, ["prompt"]);
+          assert.deepEqual(startupPhases, []);
+        } else if (outcome === "stopped") {
+          yield* Deferred.await(mcpPhaseReported);
+          assert.deepEqual(calls, []);
           yield* runtime.cancel;
           assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "cancelled" });
           assert.isTrue(yield* Deferred.isDone(dispatched));
           assert.deepEqual(calls, ["cancel"]);
+          assert.deepEqual(startupPhases, ["mcp", undefined]);
         } else {
+          yield* Deferred.await(mcpPhaseReported);
+          assert.deepEqual(calls, []);
           serverReady = true;
           assert.deepEqual(yield* Fiber.join(prompt), END_TURN);
           assert.lengthOf(requests, 2);
           assert.deepEqual(calls, ["prompt"]);
+          assert.deepEqual(startupPhases, ["mcp", undefined]);
         }
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
@@ -4456,14 +4475,20 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
   it.effect("recycles the Antigravity runtime after Stop on an unsettled prompt", () =>
     Effect.gen(function* () {
       const resumedSessions: Array<string> = [];
+      const phaseTransitions: Array<string> = [];
       const promptStarted = yield* Deferred.make<void>();
       const promptCancelled = yield* Deferred.make<void>();
       const agy = yield* openAgyHarness({
         runtime: (index) => ({
-          onResumeSession: (id) => {
-            resumedSessions.push(id);
-            return Effect.succeed(agyStartResult(id));
-          },
+          onResumeSession: (id, activation) =>
+            Effect.gen(function* () {
+              resumedSessions.push(id);
+              yield* activation?.onBeforeHandshake ?? Effect.void;
+              phaseTransitions.push("after-handshake-hook");
+              yield* activation?.onBeforeSessionOpen ?? Effect.void;
+              phaseTransitions.push("after-session-open-hook");
+              return agyStartResult(id);
+            }),
           onCancel: () => Deferred.succeed(promptCancelled, undefined).pipe(Effect.asVoid),
           onPrompt:
             index > 0
@@ -4479,9 +4504,68 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       yield* Deferred.await(promptStarted);
       yield* turn1.interrupt({ requestRuntimeRestart: true });
       assert.equal((yield* turn1.awaitTerminal()).status, "interrupted");
+      const eventsBeforeTurn2 = agy.harness.events().length;
       assert.equal((yield* agy.thread.turn("turn 2")).terminal.status, "completed");
       assert.equal(agy.spawnCount(), 2);
       assert.deepEqual(resumedSessions, [SESSION_ID]);
+      assert.deepEqual(phaseTransitions, ["after-handshake-hook", "after-session-open-hook"]);
+      const startupPhases = agy.harness
+        .events()
+        .slice(eventsBeforeTurn2)
+        .flatMap((event) =>
+          event.type === "provider_session.updated"
+            ? [event.providerSession.startupPhase ?? null]
+            : [],
+        );
+      assert.deepEqual(startupPhases, ["launch", "resume", null]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("does not send a duplicate thinking_level config write after applyModelSelection", () =>
+    Effect.gen(function* () {
+      const configWrites: Array<{ readonly configId: string; readonly value: string | boolean }> =
+        [];
+      const thinkingOption: EffectAcpSchema.SessionConfigOption = {
+        id: "thinking_level",
+        name: "Thinking",
+        category: "thought_level",
+        type: "select",
+        currentValue: "high",
+        options: [
+          { value: "high", name: "High" },
+          { value: "xhigh", name: "XHigh" },
+        ],
+      };
+      const modelOption: EffectAcpSchema.SessionConfigOption = {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "gemini-4-neon",
+        options: [{ value: "gemini-4-neon", name: "Gemini Neon" }],
+      };
+      const agy = yield* openAgyHarness({
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("antigravity-test"),
+          model: "gemini-4-neon",
+          options: [{ id: "thinking_level", value: "xhigh" }],
+        },
+        runtime: {
+          configOptions: [modelOption, thinkingOption],
+          onSetConfigOption: (configId, value) =>
+            Effect.sync(() => {
+              configWrites.push({ configId, value });
+              // Simulate a stale cached config_option_update leaving thinking_level at "high".
+              return { configOptions: [modelOption, thinkingOption] };
+            }),
+          onPrompt: () => Effect.succeed(END_TURN),
+        },
+      });
+      assert.equal((yield* agy.thread.turn("check options")).terminal.status, "completed");
+      assert.deepEqual(
+        configWrites.filter((write) => write.configId === "thinking_level"),
+        [{ configId: "thinking_level", value: "xhigh" }],
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 

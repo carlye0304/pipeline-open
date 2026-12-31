@@ -216,11 +216,12 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const { onStartupPhase, ...driverInput } = input;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
-            ...input,
+            ...driverInput,
             ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
@@ -298,15 +299,32 @@ export function makeAntigravityAcpAdapterFlavor(
               if (!profileMcpChecked) {
                 const stopped = yield* Deferred.make<void>();
                 stopProfileMcpWait = stopped;
+                let reportedMcpPhase = false;
                 const ready = yield* waitForAntigravityProfileMcpServers(
                   profileDirectory,
                   profileMcpLogFile,
+                  {
+                    onWaiting: Effect.suspend(() => {
+                      reportedMcpPhase = true;
+                      return onStartupPhase?.("mcp") ?? Effect.void;
+                    }),
+                  },
                 ).pipe(
                   Effect.provideService(FileSystem.FileSystem, options.fileSystem),
                   Effect.provideService(Path.Path, options.path),
                   Effect.as(true),
                   Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
-                  Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+                  Effect.ensuring(
+                    Effect.sync(() => (stopProfileMcpWait = undefined)).pipe(
+                      Effect.andThen(
+                        Effect.suspend(() =>
+                          reportedMcpPhase
+                            ? (onStartupPhase?.(undefined) ?? Effect.void)
+                            : Effect.void,
+                        ),
+                      ),
+                    ),
+                  ),
                 );
                 if (!ready) {
                   // Stop came before the prompt reached agy, so its cancel had nothing to target.
@@ -395,6 +413,44 @@ export function makeAntigravityAcpAdapterFlavor(
               }) ?? Effect.void,
           ),
         ),
+        newSession: Effect.fn("AntigravityAdapter.newSession")(
+          function* (activationOptions?: Parameters<typeof runtime.newSession>[0]) {
+            return yield* runtime.newSession(activationOptions);
+          },
+          Effect.tap(
+            (started) =>
+              options.onSessionStarted?.(started, input.cwd, { resumed: false }) ?? Effect.void,
+          ),
+        ),
+        resumeSession: Effect.fn("AntigravityAdapter.resumeSession")(
+          function* (
+            sessionId: string,
+            activationOptions?: Parameters<typeof runtime.resumeSession>[1],
+          ) {
+            if (
+              profileDirectory !== undefined &&
+              (yield* antigravitySessionBelongsToOtherWorkspace({
+                profileDirectory,
+                sessionId,
+                cwd: input.cwd,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                Effect.provideService(Path.Path, options.path),
+              ))
+            ) {
+              return yield* new EffectAcpErrors.AcpRequestError({
+                code: -32602,
+                method: "session/resume",
+                errorMessage: "The Antigravity session belongs to another workspace.",
+              });
+            }
+            return yield* runtime.resumeSession(sessionId, activationOptions);
+          },
+          Effect.tap(
+            (started) =>
+              options.onSessionStarted?.(started, input.cwd, { resumed: true }) ?? Effect.void,
+          ),
+        ),
       } satisfies typeof runtime;
     },
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
@@ -477,6 +533,7 @@ export function makeAntigravityAcpAdapterFlavor(
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
+    ownedModelOptionIds: ["thinking_level", "thought_level"],
     applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
       runtime,
       modelSelection,
