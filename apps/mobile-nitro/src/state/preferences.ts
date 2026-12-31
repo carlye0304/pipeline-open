@@ -5,10 +5,11 @@ import { Appearance } from "nitro-ui-renderer";
 import { applyLanguage } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import {
+  createPreferencesFileWriter,
   decodePreferences,
   DEFAULT_PREFERENCES,
-  encodePreferences,
   type Preferences,
+  type PreferencesUpdate,
 } from "./preferences.logic.ts";
 import { PREFERENCES_FILE, readPreferencesFile } from "./preferencesFile.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -37,7 +38,6 @@ function systemLocales(): ReadonlyArray<string> {
 }
 
 let loading: Promise<void> | undefined;
-let writes: Promise<void> = Promise.resolve();
 
 /**
  * Reads and applies the saved preferences, once. Launch waits for it before the app module loads, so
@@ -60,14 +60,17 @@ export function readPreferences(): Preferences {
   return appAtomRegistry.get(preferencesAtom);
 }
 
-/** Applies `patch` now and writes the file after any earlier save. */
-export function savePreferences(patch: Partial<Preferences>): Promise<void> {
-  const next = { ...readPreferences(), ...patch };
-  appAtomRegistry.set(preferencesAtom, next);
-  if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
-  if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
-  writes = writes
-    .catch(() => undefined)
-    .then(() => t3Platform().writeDocumentFile(PREFERENCES_FILE, encodePreferences(next)));
-  return writes;
+const writePreferences = createPreferencesFileWriter(
+  readPreferences,
+  (next) => appAtomRegistry.set(preferencesAtom, next),
+  (contents) => t3Platform().writeDocumentFile(PREFERENCES_FILE, contents),
+);
+
+export function savePreferences(update: PreferencesUpdate): Promise<void> {
+  const saved = writePreferences(update);
+  if (typeof update !== "function") {
+    if (update.theme !== undefined) Appearance.setColorScheme(update.theme);
+    if (update.language !== undefined) void applyLanguage(update.language, systemLocales());
+  }
+  return saved;
 }

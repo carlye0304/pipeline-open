@@ -1,12 +1,15 @@
+import { mobileThemeUpdate } from "@t3tools/client-runtime/theme-editor";
 import { getThemeColorsForAppearance, T3_CHAT_THEME } from "@t3tools/shared/themePalettes";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import {
+  createPreferencesFileWriter,
   decodePreferences,
   DEFAULT_PREFERENCES,
   encodePreferences,
+  type Preferences,
   resolveAppearance,
 } from "./preferences.logic.ts";
 
@@ -165,6 +168,68 @@ describe("decodePreferences", () => {
       usageLimitsShowUsed: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
+  });
+});
+
+describe("theme writes", () => {
+  const night = { id: "night", label: "Night", appearance: "dark", colors: T3_CHAT_DARK } as const;
+  const initial: Preferences = {
+    ...DEFAULT_PREFERENCES,
+    customThemes: [night],
+    lightThemeId: "grove",
+    darkThemeId: "custom:night",
+  };
+
+  function failFirstWrites(count: number) {
+    let current = initial;
+    let file = encodePreferences(initial);
+    const save = createPreferencesFileWriter(
+      () => current,
+      (next) => {
+        current = next;
+      },
+      async (contents) => {
+        if (count-- > 0) throw new Error("Disk full");
+        file = contents;
+      },
+    );
+    return { save, read: () => current, reload: () => decodePreferences(file) };
+  }
+
+  it("keeps the original theme on the next save when deletion and reimport both fail", async () => {
+    const { save, read, reload } = failFirstWrites(2);
+    const remove = save(mobileThemeUpdate(night, "remove"));
+    expect(read().customThemes).toEqual([]);
+    const replace = save(mobileThemeUpdate({ ...night, label: "New" }, "select"));
+    const changeSize = save({ baseFontSize: 18 });
+
+    await expect(remove).rejects.toThrow("Disk full");
+    await expect(replace).rejects.toThrow("Disk full");
+    await changeSize;
+    expect(read()).toEqual({ ...initial, baseFontSize: 18 });
+    expect(reload()).toEqual(read());
+  });
+
+  it("ignores a pick of a theme whose import failed", async () => {
+    const { save, read, reload } = failFirstWrites(1);
+    const add = save(mobileThemeUpdate({ ...night, id: "river", label: "River" }, "select"));
+    const pick = save({ darkThemeId: "custom:river" });
+
+    await expect(add).rejects.toThrow("Disk full");
+    await pick;
+    expect(read()).toEqual(initial);
+    expect(reload()).toEqual(read());
+  });
+
+  it("keeps a deliberate default pick even when it matches the failed deletion's fallback", async () => {
+    const { save, read, reload } = failFirstWrites(1);
+    const remove = save(mobileThemeUpdate(night, "remove"));
+    const pick = save({ lightThemeId: "t3-code", darkThemeId: "t3-code" });
+
+    await expect(remove).rejects.toThrow("Disk full");
+    await pick;
+    expect(read()).toEqual({ ...initial, lightThemeId: "t3-code", darkThemeId: "t3-code" });
+    expect(reload()).toEqual(read());
   });
 });
 

@@ -19,6 +19,7 @@ import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contrac
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
+  canSelectMobileTheme,
   MOBILE_THEME_IDS,
   type MobileThemeId,
   readSavedMobileThemes,
@@ -670,3 +671,65 @@ export function decodePreferences(raw: string | undefined): Preferences {
 }
 
 export const encodePreferences = (preferences: Preferences): string => encodeJson(preferences);
+
+type ThemePreferences = Pick<Preferences, "customThemes" | "lightThemeId" | "darkThemeId">;
+export type PreferencesUpdate =
+  | Partial<Omit<Preferences, "customThemes">>
+  | ((current: ThemePreferences) => ThemePreferences);
+
+function applyUpdate(current: Preferences, update: PreferencesUpdate): Preferences {
+  if (typeof update === "function") return { ...current, ...update(current) };
+  const next = { ...current, ...update };
+  if (
+    update.lightThemeId &&
+    !canSelectMobileTheme(update.lightThemeId, "light", current.customThemes)
+  ) {
+    next.lightThemeId = current.lightThemeId;
+  }
+  if (
+    update.darkThemeId &&
+    !canSelectMobileTheme(update.darkThemeId, "dark", current.customThemes)
+  ) {
+    next.darkThemeId = current.darkThemeId;
+  }
+  return next;
+}
+
+/** Nitro writes a whole file. Replay later edits so the next save cannot persist a failed theme change. */
+export function createPreferencesFileWriter(
+  read: () => Preferences,
+  publish: (preferences: Preferences) => void,
+  writeFile: (contents: string) => Promise<void>,
+) {
+  const pending: Array<{ before: Preferences; next: Preferences; update: PreferencesUpdate }> = [];
+  let writes = Promise.resolve();
+  return (update: PreferencesUpdate): Promise<void> => {
+    const before = read();
+    const entry = { before, next: applyUpdate(before, update), update };
+    pending.push(entry);
+    const save = writes.then(async () => {
+      pending.shift();
+      try {
+        await writeFile(encodePreferences(entry.next));
+      } catch (cause) {
+        if (
+          typeof update === "function" ||
+          update.lightThemeId !== undefined ||
+          update.darkThemeId !== undefined
+        ) {
+          let restored = entry.before;
+          for (const later of pending) {
+            later.before = restored;
+            later.next = applyUpdate(restored, later.update);
+            restored = later.next;
+          }
+          publish(restored);
+        }
+        throw cause;
+      }
+    });
+    writes = save.catch(() => undefined);
+    publish(entry.next);
+    return save;
+  };
+}

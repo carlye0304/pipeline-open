@@ -1,3 +1,4 @@
+import { customThemesPatch } from "@t3tools/shared/mobileTheme";
 import {
   canonicalizeThemeDefinition,
   createVividThemeColors,
@@ -322,13 +323,27 @@ export function readMobileThemeImport(
 }
 
 /** `themes` with `theme` in place of the one that has its id, or at the end. */
-export function withMobileTheme(
+function withMobileTheme(
   themes: ReadonlyArray<ThemeDefinition>,
   theme: ThemeDefinition,
 ): ReadonlyArray<ThemeDefinition> {
   return themes.some((existing) => existing.id === theme.id)
     ? themes.map((existing) => (existing.id === theme.id ? theme : existing))
     : [...themes, theme];
+}
+
+/** Reapply the edit to the themes that actually survived the preceding write. */
+export function mobileThemeUpdate(theme: ThemeDefinition, action: "save" | "select" | "remove") {
+  return (current: Parameters<typeof customThemesPatch>[0]) => {
+    const themes = current.customThemes ?? [];
+    return customThemesPatch(
+      current,
+      action === "remove"
+        ? themes.filter(({ id }) => id !== theme.id)
+        : withMobileTheme(themes, theme),
+      action === "select" ? theme : undefined,
+    );
+  };
 }
 
 /** Mobile paints no search match colors. */

@@ -93,16 +93,26 @@ function customThemeColors(
   return theme === undefined ? null : getThemeColorsForAppearance(theme, appearance);
 }
 
+/** An earlier import can have failed by the time a queued pick is saved. */
+export function canSelectMobileTheme(
+  value: MobileThemeId,
+  appearance: MobileThemeAppearance,
+  customThemes: CustomThemes = NO_CUSTOM_THEMES,
+): boolean {
+  return (
+    !isCustomMobileThemeId(value) || customThemeColors(value, appearance, customThemes) !== null
+  );
+}
+
 /** The saved theme for one appearance, or the default when it is gone or has no such palette. */
 function availableMobileThemeId(
   value: unknown,
   appearance: MobileThemeAppearance,
   customThemes: CustomThemes,
 ): MobileThemeId {
-  if (!isMobileThemeId(value)) return DEFAULT_MOBILE_THEME_ID;
-  return isCustomMobileThemeId(value) && !customThemeColors(value, appearance, customThemes)
-    ? DEFAULT_MOBILE_THEME_ID
-    : value;
+  return isMobileThemeId(value) && canSelectMobileTheme(value, appearance, customThemes)
+    ? value
+    : DEFAULT_MOBILE_THEME_ID;
 }
 
 export function mobileThemeAppearances(

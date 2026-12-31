@@ -2,10 +2,9 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   copyOfInstalledTheme,
   MAX_THEME_FILE_BYTES,
+  mobileThemeUpdate,
   readMobileThemeImport,
-  withMobileTheme,
 } from "@t3tools/client-runtime/theme-editor";
-import { customThemesPatch } from "@t3tools/shared/mobileTheme";
 import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -22,32 +21,8 @@ import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 
-/**
- * Adds or replaces a theme, and with `select` uses it where it has a palette. Rejects when it could
- * not be stored, and takes back only what it changed itself: other picks can be made meanwhile.
- */
-export async function saveCustomTheme(theme: ThemeDefinition, select: boolean): Promise<void> {
-  const before = readPreferences();
-  const patch = customThemesPatch(
-    before,
-    withMobileTheme(before.customThemes, theme),
-    select ? theme : undefined,
-  );
-  try {
-    await savePreferences(patch);
-  } catch (cause) {
-    const now = readPreferences();
-    const replaced = before.customThemes.find(({ id }) => id === theme.id);
-    const undo = {
-      customThemes: now.customThemes.flatMap((saved) =>
-        saved !== theme ? [saved] : replaced === undefined ? [] : [replaced],
-      ),
-      ...(now.lightThemeId === patch.lightThemeId ? { lightThemeId: before.lightThemeId } : {}),
-      ...(now.darkThemeId === patch.darkThemeId ? { darkThemeId: before.darkThemeId } : {}),
-    };
-    void savePreferences(undo).catch(() => undefined);
-    throw cause;
-  }
+export function saveCustomTheme(theme: ThemeDefinition, select: boolean): Promise<void> {
+  return savePreferences(mobileThemeUpdate(theme, select ? "select" : "save"));
 }
 
 async function saveAddedTheme(theme: ThemeDefinition) {
@@ -66,28 +41,9 @@ async function removeCustomTheme(theme: ThemeDefinition) {
     destructive: true,
   });
   if (!confirmed) return;
-  const before = readPreferences();
-  const index = before.customThemes.findIndex(({ id }) => id === theme.id);
-  const removed = before.customThemes[index];
-  if (!removed) return;
-  const patch = customThemesPatch(
-    before,
-    before.customThemes.filter((item) => item !== removed),
-  );
   try {
-    await savePreferences(patch);
+    await savePreferences(mobileThemeUpdate(theme, "remove"));
   } catch (cause) {
-    const now = readPreferences();
-    // A new import with the same ID or another selection may have overtaken the failed write.
-    if (!now.customThemes.some(({ id }) => id === removed.id)) {
-      const restored = [...now.customThemes];
-      restored.splice(index, 0, removed);
-      await savePreferences({
-        customThemes: restored,
-        ...(now.lightThemeId === patch.lightThemeId ? { lightThemeId: before.lightThemeId } : {}),
-        ...(now.darkThemeId === patch.darkThemeId ? { darkThemeId: before.darkThemeId } : {}),
-      }).catch(() => undefined);
-    }
     void showAlert(mNow(msg("Could not save settings")), errorDisplayMessage(cause, mNow) ?? "");
   }
 }

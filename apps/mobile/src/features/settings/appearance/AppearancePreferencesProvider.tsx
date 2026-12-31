@@ -9,7 +9,7 @@ import {
 
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { withMobileTheme } from "@t3tools/client-runtime/theme-editor";
+import { mobileThemeUpdate } from "@t3tools/client-runtime/theme-editor";
 import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -43,9 +43,9 @@ import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialY
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
+  canSelectMobileTheme,
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
-  customThemesPatch,
   normalizeMobileThemeMode,
   resolveMobileThemeIds,
   type MobileThemeAppearance,
@@ -289,40 +289,41 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   };
 
   const setThemeIdForAppearance = (appearance: MobileThemeAppearance, value: MobileThemeId) => {
-    // Read at call time: a second pick before the next render must build on
-    // the first one's optimistic write.
-    const selected = resolveMobileThemeIds(
-      storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
-    );
-    updateThemePreferences(
-      createMobileThemeSelectionPatch(selected, themeAppearance, appearance, value),
-    );
+    void savePreferences({
+      transform: (current) => {
+        if (!canSelectMobileTheme(value, appearance, current.customThemes)) return {};
+        return createMobileThemeSelectionPatch(
+          resolveMobileThemeIds(current),
+          themeAppearance,
+          appearance,
+          value,
+        );
+      },
+    });
   };
 
   const setThemeIdForBothAppearances = (value: MobileThemeId) => {
     updateThemePreferences(createMobileThemePairPatch(value));
   };
 
-  const updateCustomThemes = (
-    change: (themes: ReadonlyArray<ThemeDefinition>) => ReadonlyArray<ThemeDefinition>,
-    selected?: ThemeDefinition,
-  ) => {
-    const current = storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {};
-    const patch = customThemesPatch(current, change(current.customThemes ?? []), selected);
-    return savePreferences({
-      ...patch,
-      themeId: themeAppearance === "dark" ? patch.darkThemeId : patch.lightThemeId,
+  const updateCustomThemes = (change: ReturnType<typeof mobileThemeUpdate>) =>
+    savePreferences({
+      transform: (current) => {
+        const patch = change(current);
+        return {
+          ...patch,
+          themeId: themeAppearance === "dark" ? patch.darkThemeId : patch.lightThemeId,
+        };
+      },
     });
-  };
   const saveCustomTheme = async (theme: ThemeDefinition, options: { readonly select: boolean }) => {
     const result = await updateCustomThemes(
-      (themes) => withMobileTheme(themes, theme),
-      options.select ? theme : undefined,
+      mobileThemeUpdate(theme, options.select ? "select" : "save"),
     );
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   };
   const removeCustomTheme = (theme: ThemeDefinition) =>
-    void updateCustomThemes((themes) => themes.filter(({ id }) => id !== theme.id));
+    void updateCustomThemes(mobileThemeUpdate(theme, "remove"));
 
   const setThemeMode = (value: MobileThemeMode) => {
     const current = currentRuntimeState();
