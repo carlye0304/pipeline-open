@@ -207,7 +207,12 @@ describe("mobile connection storage", () => {
         MobilePreferences.MobilePreferencesSaveError,
       );
       yield* store.savePatch({ baseFontSize: 19 });
-      yield* store.savePatch({ codeWordBreak: true });
+      mocks.getItemAsync.mockRejectedValueOnce(new Error("backup temporarily unavailable"));
+      yield* Effect.flip(store.load);
+      expect(yield* store.savePatch({ codeWordBreak: true })).toEqual({
+        baseFontSize: 19,
+        codeWordBreak: true,
+      });
       expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(saved);
 
       mocks.setDatabaseFailures(false, false);

@@ -841,7 +841,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
                 version: 2,
               });
               yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
-              return patch;
+              return { ...sanitizePreferences(current), ...patch };
             }
             clean = null;
             const savedToDatabase = yield* saveJson(

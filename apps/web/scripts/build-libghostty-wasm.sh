@@ -91,6 +91,17 @@ ensure_ghostty_source() {
     die "expected Ghostty ${GHOSTTY_REVISION}, found ${actual_revision}"
 }
 
+run_zig() {
+  local status
+  "${GHOSTTY_ZIG}" "$@" || {
+    status=$?
+    # Zig 0.17 occasionally aborts on hosted Linux runners. Retry only SIGABRT, serially.
+    [[ "${GITHUB_ACTIONS:-}" == true && "$status" == 134 ]] || return "$status"
+    log "Zig $1 aborted; retrying once with -j1"
+    "${GHOSTTY_ZIG}" "$@" -j1
+  }
+}
+
 ensure_zig
 ensure_ghostty_source
 
@@ -105,7 +116,7 @@ log "building ${GHOSTTY_REVISION} for wasm32-freestanding"
   # VERSION file stays the single source of truth for the pin.
   # The web terminal never calls the snapshot, search, or color C APIs;
   # dropping them keeps the download inside the runtime ABI test budget.
-  "${GHOSTTY_ZIG}" build \
+  run_zig build \
     -Demit-lib-vt \
     -Dtarget=wasm32-freestanding \
     -Doptimize=ReleaseSmall \
@@ -117,7 +128,7 @@ log "building ${GHOSTTY_REVISION} for wasm32-freestanding"
 
 mkdir -p "${VENDOR_DIR}"
 cp "${build_root}/bin/ghostty-vt.wasm" "${VENDOR_DIR}/ghostty-vt.wasm"
-"${GHOSTTY_ZIG}" build-exe \
+run_zig build-exe \
   "${SCRIPT_DIR}/ghostty-write-pty.zig" \
   -target wasm32-freestanding \
   -O ReleaseSmall \
