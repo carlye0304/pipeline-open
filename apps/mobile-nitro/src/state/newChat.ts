@@ -2,6 +2,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import {
   CommandId,
   EnvironmentId,
@@ -262,19 +263,20 @@ export async function moveUnsentNewChats(
   to: ScopedProjectRef,
 ): Promise<void> {
   await restoreUnsentNewChats();
+  const sameMachine = to.environmentId === from.environmentId;
   const readUnsent = () =>
     Object.entries(appAtomRegistry.get(composerDraftsAtom)).flatMap(
-      ([key, { newChat, newChatPicks }]) =>
+      ([key, { text, newChat, newChatPicks }]) =>
         newChat?.environmentId === from.environmentId &&
         newChat.projectId === from.projectId &&
-        !appAtomRegistry.get(creationStartedAtom(newChat))
+        !appAtomRegistry.get(creationStartedAtom(newChat)) &&
+        (sameMachine || pastedSecretReferences(text).length === 0)
           ? [{ key, newChat, picks: newChatPicks ?? { attachments: [] } }]
           : [],
     );
   // A send that fails puts its content back, so it moves only once settled.
   await Promise.all(readUnsent().map(({ newChat }) => newChatSent(newChat.threadId)));
 
-  const sameMachine = to.environmentId === from.environmentId;
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(to.environmentId));
   const models = buildModelOptions(config, null, to.projectId);
   const unsent = readUnsent();

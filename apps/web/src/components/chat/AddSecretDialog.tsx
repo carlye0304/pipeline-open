@@ -128,7 +128,10 @@ export function AddSecretDialog(props: {
   };
   return (
     <Dialog open onOpenChange={(open) => !open && props.close()}>
-      <DialogPopup className="max-w-md">
+      <DialogPopup
+        className="max-w-md"
+        initialFocus={() => document.getElementById(`${formId}-value`) ?? true}
+      >
         <DialogHeader>
           <DialogTitle>
             <T>Add a secret</T>
