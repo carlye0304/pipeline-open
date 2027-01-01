@@ -192,7 +192,7 @@ function PendingSecretRequestForm(props: {
       setSubmitting(false);
     });
     if (result._tag === "Success") {
-      setReference("");
+      if (source?.kind !== "bws") setReference("");
       return;
     }
     setValues(typed);

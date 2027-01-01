@@ -267,7 +267,7 @@ function PendingSecretRequest(props: {
     );
     setSubmitting(false);
     if (result._tag === "Success") {
-      setReference("");
+      if (source?.kind !== "bws") setReference("");
     } else if (!isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
     }
