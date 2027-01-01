@@ -18,6 +18,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
 }));
+vi.mock("../lib/draftHasUnsentWork", () => ({ draftHasUnsentWork: () => false }));
 vi.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
 }));
@@ -46,8 +47,17 @@ vi.mock("../state/entities", () => ({
 vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
 vi.mock("../composerDraftStore", async () => {
   const Schema = await import("effect/Schema");
+  const { scopedThreadKey } = await import("@t3tools/client-runtime/environment");
   return {
-    useComposerDraftStore: () => null,
+    composerTargetKey: (target: ScopedThreadRef | string) =>
+      typeof target === "string" ? target : scopedThreadKey(target),
+    useComposerDraftStore: Object.assign(() => null, {
+      getState: () => ({
+        draftsByThreadKey: {},
+        draftThreadsByThreadKey: {},
+        sendingDraftsByThreadKey: {},
+      }),
+    }),
     DraftId: Schema.String.pipe(Schema.brand("DraftId")),
   };
 });

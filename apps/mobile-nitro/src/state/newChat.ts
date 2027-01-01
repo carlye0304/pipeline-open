@@ -2,6 +2,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import {
   CommandId,
   EnvironmentId,
@@ -190,11 +191,25 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
 
 export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
 
+let threadFilesRestored = false;
+
+// An existing thread's unsent files, once: a later pass would bring back files a send has taken.
+function restoreThreadDraftFiles() {
+  if (threadFilesRestored) return;
+  threadFilesRestored = true;
+  for (const [key, { files, newChat }] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
+    if (files && !newChat && readDraftAttachments(key).length === 0) {
+      restoreDraftAttachments(key, files.environmentId, files.attachments);
+    }
+  }
+}
+
 /** Gives each unsent new chat back the model, permissions and files it was saved with. */
 export async function restoreUnsentNewChats(): Promise<void> {
   const [outboxReady] = await Promise.all([
     startThreadOutbox(),
-    waitForComposerDraftsLoaded(),
+    // With the drafts' text, so a thread's draft is never shown without its files.
+    waitForComposerDraftsLoaded().then(restoreThreadDraftFiles),
     waitForReviewCommentsLoaded(),
   ]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
@@ -248,19 +263,20 @@ export async function moveUnsentNewChats(
   to: ScopedProjectRef,
 ): Promise<void> {
   await restoreUnsentNewChats();
+  const sameMachine = to.environmentId === from.environmentId;
   const readUnsent = () =>
     Object.entries(appAtomRegistry.get(composerDraftsAtom)).flatMap(
-      ([key, { newChat, newChatPicks }]) =>
+      ([key, { text, newChat, newChatPicks }]) =>
         newChat?.environmentId === from.environmentId &&
         newChat.projectId === from.projectId &&
-        !appAtomRegistry.get(creationStartedAtom(newChat))
+        !appAtomRegistry.get(creationStartedAtom(newChat)) &&
+        (sameMachine || pastedSecretReferences(text).length === 0)
           ? [{ key, newChat, picks: newChatPicks ?? { attachments: [] } }]
           : [],
     );
   // A send that fails puts its content back, so it moves only once settled.
   await Promise.all(readUnsent().map(({ newChat }) => newChatSent(newChat.threadId)));
 
-  const sameMachine = to.environmentId === from.environmentId;
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(to.environmentId));
   const models = buildModelOptions(config, null, to.projectId);
   const unsent = readUnsent();

@@ -93,8 +93,7 @@ export function createBwsClient<R, E>(
     });
   const catalog = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:bws:keys",
-    idleTtlMs: 30_000,
-    staleTimeMs: 10_000,
+    idleTtlMs: 0,
     execute: read,
   });
   const lookup = createEnvironmentQueryAtomFamily(runtime, {

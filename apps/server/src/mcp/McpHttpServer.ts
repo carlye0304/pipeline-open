@@ -59,7 +59,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { advertisedJsonSchema, linkOnlyParameters } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -847,8 +847,9 @@ const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.U
  */
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
-  const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
-  const acceptedText = [...accepted].join(", ") || "none";
+  const advertised = Predicate.isObject(properties) ? Object.keys(properties) : [];
+  const accepted = new Set([...advertised, ...linkOnlyParameters(tool)]);
+  const acceptedText = advertised.join(", ") || "none";
   const targetSchema =
     tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;
   const acceptedTarget =

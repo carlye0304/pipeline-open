@@ -19,6 +19,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { EyeIcon, EyeOffIcon, LockKeyholeIcon } from "lucide-react";
 import { useId, useState } from "react";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
@@ -70,6 +71,7 @@ export function AddSecretDialog(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const ownerDocument = useOwnerWindow().document;
   const formId = useId();
   const sources = usePastedSecretSources(props.environmentId);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>();
@@ -128,7 +130,10 @@ export function AddSecretDialog(props: {
   };
   return (
     <Dialog open onOpenChange={(open) => !open && props.close()}>
-      <DialogPopup className="max-w-md">
+      <DialogPopup
+        className="max-w-md"
+        initialFocus={() => ownerDocument.getElementById(`${formId}-value`) ?? true}
+      >
         <DialogHeader>
           <DialogTitle>
             <T>Add a secret</T>

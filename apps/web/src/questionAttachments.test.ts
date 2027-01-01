@@ -38,7 +38,10 @@ import {
 } from "./questionAttachments";
 
 const release = vi.hoisted(() => vi.fn());
-vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));
+vi.mock("./lib/attachmentUploadQueue", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./lib/attachmentUploadQueue")>()),
+  releaseDraftAttachments: release,
+}));
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
 const requestId = ApprovalRequestId.make("request-1");
