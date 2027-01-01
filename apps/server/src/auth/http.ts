@@ -145,7 +145,7 @@ export function failEnvironmentInvalidRequest(
   );
 }
 
-function failEnvironmentScopeRequired(requiredScope: AuthEnvironmentScope) {
+export function failEnvironmentScopeRequired(requiredScope: AuthEnvironmentScope) {
   return currentEnvironmentTraceId.pipe(
     Effect.flatMap((traceId) =>
       Effect.fail(

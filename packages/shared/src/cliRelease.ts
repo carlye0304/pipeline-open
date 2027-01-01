@@ -79,6 +79,7 @@ export function parseChecksums(text: string): ReadonlyMap<string, string> {
 }
 
 export type CliReleaseChannel = "stable" | "nightly" | "preview";
+export type ReleaseChannel = "dev" | CliReleaseChannel;
 export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
   "stable",
   "nightly",
@@ -88,6 +89,11 @@ export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
   const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
   return channel === "nightly" || channel === "preview" ? channel : "stable";
+}
+
+// Desktop PR preview builds are stamped `X.Y.Z-pr.<number>.<run>`; the CLI updater must not see them as preview.
+export function releaseChannelOf(version: string): ReleaseChannel {
+  return /-pr\.\d+\.\d+$/.test(version) ? "preview" : cliReleaseChannelOf(version);
 }
 
 /** A version for a short line: "0.1.19 nightly" rather than its date and build number. */
