@@ -596,7 +596,7 @@ export const make = Effect.gen(function* () {
       const shadowedBy = yield* foreignFirstOnPath;
       if (Option.isSome(shadowedBy)) {
         return yield* fail(
-          `Another t3 at ${shadowedBy.value} runs first in a new terminal. Remove it, or run the launcher directly at ${launcher}.`,
+          `Another pipeline at ${shadowedBy.value} runs first in a new terminal. Remove it, or run the launcher directly at ${launcher}.`,
         );
       }
       // PATH would split the folder at the `;`, leaving two wrong entries behind.
