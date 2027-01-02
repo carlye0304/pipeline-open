@@ -8,6 +8,7 @@ import {
   type AuthWebSocketTicketUse,
 } from "@t3tools/contracts/auth";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+import { withSearchParams } from "@t3tools/shared/url";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -204,13 +205,12 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
   );
 });
 
-export function rpcSocketUrl(wsBaseUrl: string): URL {
-  const url = new URL(wsBaseUrl);
-  if (url.pathname === "" || url.pathname === "/") {
-    url.pathname = "/ws";
-  }
-  return url;
-}
+/** The socket address on a host, at `/ws` unless the base address has a path, with `params`. */
+export const rpcSocketUrl = (
+  wsBaseUrl: string,
+  params: Readonly<Record<string, string | undefined>> = {},
+): string =>
+  withSearchParams(wsBaseUrl, params).replace(/^(\w+:\/\/[^/?#]+)\/?(?=[?#]|$)/, "$1/ws");
 
 export const resolveDirectBearerWebSocketConnection = (input: {
   readonly wsBaseUrl: string;
@@ -218,17 +218,18 @@ export const resolveDirectBearerWebSocketConnection = (input: {
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly connectionMethod?: string;
 }) =>
-  Effect.sync(() => {
-    const url = rpcSocketUrl(input.wsBaseUrl);
-    return {
-      socketUrl: url.toString(),
-      socketHeaders: { authorization: `Bearer ${input.bearerToken}` },
-    };
-  });
+  Effect.sync(() => ({
+    socketUrl: rpcSocketUrl(input.wsBaseUrl),
+    socketHeaders: { authorization: `Bearer ${input.bearerToken}` },
+  }));
 
 /** The HTTP request a server sees for an upgrade, which is what a DPoP proof signs. */
-const upgradeRequestUrl = (url: URL) =>
-  `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`;
+const upgradeRequestUrl = (socketUrl: string) =>
+  socketUrl.replace(
+    /^(\w+):\/\/(?:[^/?#]*@)?([^?#]*).*$/,
+    (_url, scheme: string, hostAndPath: string) =>
+      `${scheme === "wss" ? "https" : "http"}://${hostAndPath}`,
+  );
 
 /**
  * Where the socket can set headers, a DPoP client authenticates the upgrade as
@@ -237,7 +238,7 @@ const upgradeRequestUrl = (url: URL) =>
 export const resolveDirectDpopWebSocketConnection = Effect.fn(
   "clientRuntime.authorization.resolveDirectDpopWebSocketConnection",
 )(function* <E>(input: {
-  readonly url: URL;
+  readonly url: string;
   readonly accessToken: string;
   readonly createProof: (input: {
     readonly method: "GET";
@@ -251,7 +252,7 @@ export const resolveDirectDpopWebSocketConnection = Effect.fn(
     accessToken: input.accessToken,
   });
   return {
-    socketUrl: input.url.toString(),
+    socketUrl: input.url,
     socketHeaders: { authorization: `DPoP ${input.accessToken}`, dpop: upgradeProof },
   };
 });
@@ -273,9 +274,9 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
   });
 
-  const url = rpcSocketUrl(input.wsBaseUrl);
-  url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
-  return url.toString();
+  return rpcSocketUrl(input.wsBaseUrl, {
+    wsTicket: Redacted.value(issued.ticket),
+  });
 });
 
 /**
@@ -317,13 +318,13 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
     ),
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
   });
-  const url = rpcSocketUrl(input.wsBaseUrl);
   const upgradeProof = yield* input.createProof({
     method: "GET",
-    url: upgradeRequestUrl(url),
+    url: upgradeRequestUrl(rpcSocketUrl(input.wsBaseUrl, {})),
     accessToken: Redacted.value(issued.ticket),
   });
-  url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
-  url.searchParams.set("dpop", upgradeProof);
-  return url.toString();
+  return rpcSocketUrl(input.wsBaseUrl, {
+    wsTicket: Redacted.value(issued.ticket),
+    dpop: upgradeProof,
+  });
 });

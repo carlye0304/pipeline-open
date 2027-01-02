@@ -30,7 +30,7 @@ import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
 import { rem } from "../../ui/typography.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
@@ -490,7 +490,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`fallback model`,
             msg({ context: "settings search keyword" })`thread titles`,
             msg({ context: "settings search keyword" })`new projects`,
-            msg("Base folder"),
+            msg("Projects folder"),
           ],
           open: serverPage("threads"),
         },
@@ -686,6 +686,7 @@ export function SettingsScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const m = useMessages();
   const [query, setQuery] = useState("");
+  const searchField = useSearchField();
   const overflowTabs = overflowNavigationTabs(
     preferences.navigationTabOrder,
     preferences.hiddenNavigationTabs,
@@ -728,7 +729,11 @@ export function SettingsScreen() {
       <NavigationBar
         title={showsBrandHeader ? { text: "Pipeline", brand: true } : { text: m(msg("Settings")) }}
         railCompose
-        search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
+        search={{
+          placeholder: m(msg("Search settings")),
+          onChange: setQuery,
+          field: searchField,
+        }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <ScrollPage

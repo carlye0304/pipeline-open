@@ -118,6 +118,7 @@ export type AntigravityAdapterRuntimeInput = Omit<
 > & {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
+  readonly profileMcpCsrfToken?: string;
 };
 
 // A child transcript can still encode the thinking level in the model ID.
@@ -151,6 +152,8 @@ export interface AntigravityAdapterOptions {
     AcpSessionRuntime.AcpSessionRuntime["Service"] & {
       /** The log agy writes, when it joined a process that was started with another one. */
       readonly profileMcpLogFile?: string | undefined;
+      /** The token that process checks, for the same case. */
+      readonly profileMcpCsrfToken?: string | undefined;
     },
     EffectAcpErrors.AcpError | ProviderSetupError,
     Scope.Scope
@@ -229,6 +232,8 @@ export function makeAntigravityAcpAdapterFlavor(
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
+      const newCsrfToken =
+        profileDirectory === undefined ? undefined : yield* options.random.uuidV4();
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const { onStartupPhase, ...driverInput } = input;
@@ -238,6 +243,7 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...driverInput,
             ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
+            ...(newCsrfToken === undefined ? {} : { profileMcpCsrfToken: newCsrfToken }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
             eagerMcpServers: ["t3-code"],
@@ -245,6 +251,7 @@ export function makeAntigravityAcpAdapterFlavor(
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
       const profileMcpLogFile = runtime.profileMcpLogFile ?? newLogFile;
+      const profileMcpCsrfToken = runtime.profileMcpCsrfToken ?? newCsrfToken;
       const prompt: typeof runtime.prompt = (...args) =>
         runtime.prompt(...args).pipe(
           Effect.catchTags({
@@ -319,6 +326,7 @@ export function makeAntigravityAcpAdapterFlavor(
                   profileDirectory,
                   profileMcpLogFile,
                   {
+                    csrfToken: profileMcpCsrfToken,
                     onWaiting: Effect.suspend(() => {
                       reportedMcpPhase = true;
                       return onStartupPhase?.("mcp") ?? Effect.void;

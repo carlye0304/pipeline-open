@@ -79,6 +79,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
     runShellCommand: openFull,
+    focusComposer: openFull,
   };
   // Panel actions, including file diffs, must reveal the full thread page.
   const showPanel = useEffectEvent(openFull);

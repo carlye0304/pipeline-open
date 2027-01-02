@@ -7,59 +7,25 @@ model.
 
 ## Scoped sessions and delegation
 
-- **Narrowing only.** Pairing delegates a set of scopes. Exchanging a bootstrap credential can
-  narrow a grant, never widen it. Client labels and device metadata have no authorization role.
-- **`access:write` hands out what the session holds and revokes anything.** Every route that
-  returns a credential to the caller requires `access:write` and every scope that credential
-  carries: a pairing link, an MCP sign-in approval, a link code from a linked environment, and a
-  guest link (which reads a thread). Revoking is not capped by the caller's scopes. Admitting a
-  T3 Connect device is not delegation; see [T3 Connect](./06_t3-connect.md).
-- **Why the default grant includes management scopes.** `terminal:operate` and
-  `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
-  so withholding access or relay management from the default grant would not be a real boundary.
-  Narrower clients receive explicit scopes.
-- **No recoverable secrets in read models.** Only the creation response returns a raw pairing
-  credential; access listings expose metadata only.
-- **A device key groups, it does not prove.** Access listings name the key a session is bound to
-  (a hash of its public half), so a client can show one device's sessions on several environments
-  together. Each environment reports its own keys and could name one that never connected to it.
-  Clients therefore use a shared key only to group rows: a revoke goes to the environments the
-  user confirmed by name and to no other. Revoking a session bound to a key ends every session of
-  that key on that environment; one without a key ends alone.
-- **DPoP binding.** Browser cookies, bearer tokens, and DPoP tokens share the scoped session model.
-  DPoP binds tokens to a client proof key; an invalid proof must fail rather than fall back to
-  bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
-  stay stable; T3 Connect and CLI sessions never self-renew so revoking/unlinking cuts them off.
-  During a T3 Connect outage the host can [issue the next one itself](./06_t3-connect.md).
-  The desktop app holds the host's local bootstrap secret and replaces an expiring or revoked local
-  session automatically.
-- **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
-  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
-  proof-key bound at upgrade. On an address it reaches directly, a client whose socket can
-  set headers does not wait for the ticket: its first socket authenticates the upgrade like an HTTP
-  request. That may fail without a reason, or never be answered, so the ticket path runs beside it
-  as it does without headers. Only the socket with the ticket holds back, until the one with headers
-  has failed or is slow. Do not start the ticket path later than that: by then the address may be
-  another machine's, and its time limits no longer match. The socket with
-  headers carries the long-lived token to a new connection, so it is cancelled when the device leaves
-  the network it checked the address on. A client whose sockets cannot be cancelled while they
-  connect must not send headers. Code that must know before a socket opens (a route check, the updater) asks for a ticket
-  only. A successful handshake grants no extra
-  authority: every RPC declares and checks its required scope in
-  [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
-- **Secret references need `providers:manage`.** A request that names a secret for the server to
-  read needs `providers:manage` on top of its method's scope, whether the reference is saved in
-  settings or used once, as in a secret request answered with a reference. Typed values need only
-  the method's scope. Clients hide the secret provider picker from sessions without it.
-- **Project scripts need `orchestration:operate`.** The host runs a saved project script itself,
-  on worktree creation and on settle, so saving one needs `orchestration:operate` on top of
-  `settings:write`, whether it arrives in a settings patch or a project update. A scheduled
-  task's gate script is the same kind of host command and rides on the task's
-  `orchestration:operate` save; agents cannot set one because MCP `schedule_task` omits it.
-- **Backward-compatible scope evolution.** Token exchange intersects requested scopes with the
-  pairing grant, dropping retired/unknown names and failing before consuming a link if none remain.
-  Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`
-  alongside exact `permissions` so older clients and servers stay compatible.
+- Exchange can only narrow grants. Ignore retired scopes, reject empty results before consuming
+  a link and never expand stored grants on upgrade. Preserve legacy scopes alongside exact permissions.
+- Issuing credentials requires `access:write` **and every delegated scope**, including guest reads.
+  Revocation and Connect device approval need only `access:write`. Execution scopes already confer
+  OS-user authority. Return raw credentials only on creation.
+- Device keys group listings across environments but prove nothing about another host.
+  Revoke only on confirmed hosts, covering all sessions bound to that key there.
+- Invalid DPoP proofs never fall back to bearer. Keep RPC tickets proof-bound. Never put
+  long-lived credentials in URLs. Only send upgrade headers on verified direct routes when
+  pending connections can be cancelled on network change. Start ticket fallback concurrently
+  until [headers have worked at that address](../../packages/client-runtime/src/connection/headerAddressStore.ts).
+  A later ticket request must check a plain HTTP address again first. Only the connect that made
+  a check may rely on it, [before the check expires](../../packages/client-runtime/src/connection/driver.ts)
+  (`ATTEMPT_CHECK_TTL_MS`) and on the same network.
+  Plain pairings renew in place. CLI and Connect sessions cannot self-renew.
+- Saving or using a secret reference requires `providers:manage` in addition to the method grant.
+  Hide the picker without it. Plain typed answers need only the method grant.
+- Saving project scripts requires both `settings:write` and
+  `orchestration:operate` on every path. Keep gate scripts out of MCP scheduling.
 
 ## Non-standard principals
 

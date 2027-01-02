@@ -194,6 +194,7 @@ function ModelRow(props: {
                 projectId: target.projectId,
                 selection: mixed ? null : selection,
                 offersProvider: (provider) => isProviderTextGenerationCapable(provider),
+                textGeneration: true,
                 onSelectModel: pick,
               });
             }
