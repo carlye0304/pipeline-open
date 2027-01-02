@@ -113,7 +113,9 @@ export function useThreadFindPositionReader({
               const found = entryById.get(row.id);
               if (
                 found &&
-                (found.entry.kind === "message" || found.entry.kind === "proposed-plan")
+                (found.entry.kind === "message" ||
+                  found.entry.kind === "sent-message" ||
+                  found.entry.kind === "proposed-plan")
               ) {
                 return folded && folded.index < found.index ? folded.entry.id : found.entry.id;
               }

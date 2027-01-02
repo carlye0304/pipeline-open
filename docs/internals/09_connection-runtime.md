@@ -1,8 +1,23 @@
 # Connection runtime
 
-Web, desktop, and mobile share one connection owner per environment in `packages/client-runtime`.
-Platform code supplies storage, credentials, network signals, and lifecycle events; React views
-consume the runtime. Keeping retry and session ownership here prevents competing reconnect loops.
+- Only the [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) retries transport.
+  Within an attempt, the [driver](../../packages/client-runtime/src/connection/driver.ts) tries a
+  failed route once more, but only while silent routes are still being checked.
+- Connect a better route before replacing a live one. On a network change, probe the live session
+  and dial a replacement beside it at once. After suspension a socket can die silently, so a slow
+  probe races a replacement too. A better route that connects beats one that is still dialing.
+- Phone timers can stop at backgrounding. Send urgent updates on AppState changes.
+  Suspend retries unless [background work](../../packages/client-runtime/src/connection/backgroundUse.ts)
+  still needs the host.
+- Keep connection health separate from subscription freshness. HTTP renewal failures and
+  in-flight uploads are independent of sockets. Restore subscriptions on reconnect.
+  Never replay mutations automatically.
+- Disconnect preserves drafts, credentials and caches. Explicit removal clears them.
+  Account changes must spare independent pairings. Only a listing authenticated as the
+  current account may drop absent Connect routes. Preserve explicit removals across refresh.
+- Exclude connecting or retrying `alwaysOn: false` machines from fleet waits when another host
+  can connect. Keep explicit opens and blocked connections visible.
+  Missing means always on for waits. Automatic downloads require explicit true.
 
 ## One transport retry owner
 

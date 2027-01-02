@@ -21,7 +21,7 @@ import {
 } from "./state/subagentRuntime.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
-export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
+export type SubagentRowTone = "needsYou" | "working" | "completed" | "failed" | "stopped";
 
 export interface SubagentRowPresentation {
   readonly title: string;
@@ -34,7 +34,7 @@ export interface SubagentRowPresentation {
   readonly runsOn: string | null;
 }
 
-export type WorkflowRailTone = SubagentRowTone | "queued";
+export type WorkflowRailTone = Exclude<SubagentRowTone, "needsYou"> | "queued";
 
 export interface WorkflowRailItem {
   readonly key: string;

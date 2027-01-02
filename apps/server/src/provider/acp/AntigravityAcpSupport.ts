@@ -782,7 +782,10 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
   function* (
     profileDirectory: string,
     logFile: string,
-    waitOptions?: { readonly onWaiting?: Effect.Effect<void> },
+    waitOptions?: {
+      readonly csrfToken?: string | undefined;
+      readonly onWaiting?: Effect.Effect<void>;
+    },
   ) {
     const fs = yield* FileSystem.FileSystem;
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
@@ -800,7 +803,12 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
     const settled = HttpClient.post(
       `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
       {
-        headers: { "Connect-Protocol-Version": "1" },
+        headers: {
+          "Connect-Protocol-Version": "1",
+          ...(waitOptions?.csrfToken === undefined
+            ? {}
+            : { "x-antigravity-csrf-token": waitOptions.csrfToken }),
+        },
         body: HttpBody.text("{}", "application/json"),
       },
     ).pipe(

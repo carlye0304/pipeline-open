@@ -97,6 +97,7 @@ export type T3McpToolSummaryAction =
   | "html-render"
   | "reading-chain"
   | "send-to-user"
+  | "status-update"
   | "feedback"
   | "tool-search";
 
@@ -430,6 +431,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
   t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
+  t3_captain_thread: tool(["Take over", "Taking over", "Took over", "a thread"], "thread-organize"),
+  t3_captain_thread_give_back: tool(
+    ["Give back", "Giving back", "Gave back", "a thread"],
+    "thread-organize",
+  ),
   t3_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   t3_thread_update: tool(
     ["Update", "Updating", "Updated", "Pipeline thread metadata"],
@@ -480,6 +486,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Import", "Importing", "Imported", "a thread from another environment"],
     "thread-create",
   ),
+  t3_thread_delegation_claims: tool(
+    ["Update", "Updating", "Updated", "Pipeline thread metadata"],
+    "thread-update",
+  ),
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   t3_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
   t3_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
@@ -499,6 +509,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   reading_chain: tool(["Build", "Building", "Built", "a reading chain"], "reading-chain"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  message_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  user_status_update: tool(["Update", "Updating", "Updated", "its status"], "status-update"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "Pipeline feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "Pipeline tools"], "tool-search"),
 } satisfies Record<string, T3McpToolDefinition>;
@@ -580,6 +592,7 @@ const asSummaryInput = (input: unknown): SummaryInput | undefined =>
 /** Action tools present each call as the single-purpose tool its action replaced. */
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
   preview_act: (action) => `preview_${action}`,
+  t3_captain_thread: (action) => `t3_captain_thread_${action}`,
   t3_queue: (action) => `t3_queue_${action}`,
   t3_pending_request: (action) => `t3_pending_request_${action}`,
   t3_thread_transfer: (action) =>

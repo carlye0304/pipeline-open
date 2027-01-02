@@ -92,7 +92,7 @@ import { FILE_PREVIEW_DIALOG_ID } from "~/lib/previewFocus";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import type { ChatFileAttachment } from "~/types";
 import { isHostPath } from "@t3tools/shared/path";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -1314,6 +1314,7 @@ function EditableFileSurface({
       }
     }
   };
+  const handleEditChangeStable = useStableCallback(handleEditChange);
 
   const removeAnnotationEntry = (entryId: string) => {
     setSelectedRange(null);
@@ -1326,8 +1327,9 @@ function EditableFileSurface({
     });
   };
 
-  const currentContents = () =>
-    editorRef.current?.getText() ?? editedContents ?? externalFile.contents;
+  const currentContents = useStableCallback(
+    () => editorRef.current?.getText() ?? editedContents ?? externalFile.contents,
+  );
 
   const submitAnnotationEntry = (entryId: string, text: string) => {
     setSelectedRange(null);
@@ -1546,7 +1548,9 @@ function EditableFileSurface({
             file={externalFile}
             edit={editable}
             editorOptions={editorOptions}
-            onEditChange={handleEditChange}
+            // Pierre draws an edit on the main window's next frame, which may never come while a
+            // pop-out is in front. There a new handler per edit makes React draw it instead.
+            onEditChange={view === window ? handleEditChangeStable : handleEditChange}
             options={{
               disableFileHeader: true,
               enableGutterUtility: !hasOpenCommentForm,
@@ -1884,16 +1888,14 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
-  const copyableContents =
+  const canCopyContents =
     relativePath !== null &&
     !isMedia &&
     !isDocument &&
     !isPdf &&
-    file.data &&
+    file.data !== null &&
     !file.data.truncated &&
-    file.data.contents.length > 0
-      ? file.data.contents
-      : null;
+    file.data.contents.length > 0;
   const showsLargeText =
     relativePath !== null &&
     attachment === undefined &&
@@ -1915,6 +1917,11 @@ function FilePreviewPanelContent({
       }),
   });
   const isCopied = hasCopied && copiedPath === relativePath;
+  // The header takes no value that changes with the text, so typing skips re-rendering it.
+  const copyContents = useStableCallback(() => {
+    if (file.data && relativePath !== null) copyToClipboard(file.data.contents, relativePath);
+  });
+  const refreshFile = file.refresh;
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
   const focusEditorFromContent = () => {
@@ -1956,7 +1963,7 @@ function FilePreviewPanelContent({
     !isVideo &&
     previewAvailable &&
     isBrowserPreviewFile(relativePath);
-  const absolutePath = breadcrumbPath ? resolvePathLinkTarget(breadcrumbPath, cwd) : null;
+  const absolutePath = breadcrumbPath ? resolveLiteralFilePath(breadcrumbPath, cwd) : null;
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
@@ -1966,6 +1973,8 @@ function FilePreviewPanelContent({
       : null;
   const positionKey = useContext(PreviewPositionKey);
   const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
+  // Kept apart from the file's contents: a new callback makes the editor render its rows again.
+  const revealInEditor = fileLineReveal("virtualizer");
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -2137,10 +2146,10 @@ function FilePreviewPanelContent({
               )}
             </FileSurfaceAction>
           ) : null}
-          {copyableContents !== null && relativePath !== null ? (
+          {canCopyContents ? (
             <FileSurfaceAction
               label={isCopied ? gt`Copied` : gt`Copy contents`}
-              onPress={() => copyToClipboard(copyableContents, relativePath)}
+              onPress={copyContents}
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
@@ -2211,7 +2220,7 @@ function FilePreviewPanelContent({
             onClick={() => {
               dropFileDraft({ environmentId, cwd, relativePath });
               handlePendingChange(relativePath, false);
-              file.refresh();
+              refreshFile();
             }}
           >
             <T>Load the file and drop my changes</T>
@@ -2237,6 +2246,7 @@ function FilePreviewPanelContent({
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {keptDocuments.map((path) => {
           const shown = path === relativePath;
+          const documentPath = resolveLiteralFilePath(path, cwd);
           return (
             <KeptWorkspaceDocument
               key={path}
@@ -2246,13 +2256,13 @@ function FilePreviewPanelContent({
             >
               {(revision) => (
                 <WorkspaceDocumentPreview
-                  key={`${environmentId}:${threadRef.threadId}:${resolvePathLinkTarget(path, cwd)}`}
+                  key={`${environmentId}:${threadRef.threadId}:${documentPath}`}
                   environmentId={environmentId}
                   threadRef={threadRef}
                   draft={draft}
                   document
                   sourceOnly={false}
-                  absolutePath={resolvePathLinkTarget(path, cwd)}
+                  absolutePath={documentPath}
                   workspaceRoot={cwd}
                   name={path.split(/[\\/]/).at(-1) || path}
                   workspaceMutationId={revision.workspaceMutationId}
@@ -2463,7 +2473,7 @@ function FilePreviewPanelContent({
                 resolvedTheme={resolvedTheme}
                 revealRequestId={revealRequestId}
                 wordWrap={wordWrap}
-                onPostRender={fileLineReveal("virtualizer")}
+                onPostRender={revealInEditor}
                 onPendingChange={handlePendingChange}
                 onEditorChange={handleEditorChangeStable}
               />

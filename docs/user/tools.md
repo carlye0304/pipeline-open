@@ -17,8 +17,7 @@ into Pipeline's list, so every agent gets it. `${NAME}` references come along; k
 written into the agent's config don't, so the form asks for them again. Pipeline never changes those
 files. A server that signs in with OAuth needs signing in again in Pipeline.
 
-If the file isn't valid JSON or holds a value Pipeline can't read, Pipeline runs on default settings
-until the file is fixed. The server log says what it couldn't read.
+Command servers normally start on demand. Enable **Start with every session** for file watchers or ports. Codex and Claude pick up changes on the next message after background work finishes. Claude also waits for a one-time scheduled wakeup. For stale tools or startup failures run **Restart agent session** in the command palette.
 
 ## MCP servers
 
@@ -119,8 +118,8 @@ supported yet.
 ## Skills
 
 `"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Use each skill's
-exact name. Only Claude, Codex, OpenCode and GitHub Copilot apply it; other agents have no way to hide one skill, so they
-can still use it.
+exact name. Only Claude, Codex, Grok Build, OpenCode and GitHub Copilot apply it; other agents
+have no way to hide one skill, so they can still use it.
 
 ## Per project
 
